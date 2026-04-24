@@ -1,6 +1,7 @@
 import logging
+import os
 import signal
-import sys
+import threading
 
 from config import SERIAL_PORT, SERIAL_BAUDRATE, SERIAL_TIMEOUT, OSC_HOST, OSC_PORT, OSC_REPLY_HOST, OSC_REPLY_PORT
 from ebb import EBB
@@ -22,7 +23,7 @@ def main():
         ebb.connect()
     except Exception as e:
         logger.error("Failed to connect to EBB: %s", e)
-        sys.exit(1)
+        os._exit(1)
 
     ebb.enable_motors()
     ebb.pen_up()
@@ -45,7 +46,7 @@ def main():
             ebb.pen_up()
             ebb.disable_motors()
             ebb.disconnect()
-        server.shutdown()
+        threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGINT, shutdown)
     signal.signal(signal.SIGTERM, shutdown)

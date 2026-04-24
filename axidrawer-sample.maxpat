@@ -18,7 +18,7 @@
                     "numinlets": 2,
                     "numoutlets": 1,
                     "outlettype": [ "" ],
-                    "patching_rect": [ 777.0, 360.0, 44.0, 22.0 ],
+                    "patching_rect": [ 48.5, 330.0, 44.0, 22.0 ],
                     "text": "/status"
                 }
             },
