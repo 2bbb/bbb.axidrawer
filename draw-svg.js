@@ -69,11 +69,12 @@ const DEFAULT_PAPER = PAPER_SIZES.a3;
 
 const MIN_DIST_MM = 0.3; // skip points closer than this (plotter resolution ~0.1mm)
 
-// opts: { targetW, targetH, mt, mr, mb, ml }
+// opts: { targetW, targetH, mt, mr, mb, ml, minDist }
 // targetW/H: content area in mm (paper minus margins already applied by caller)
 // mt/mr/mb/ml: margins in mm (offset applied after scaling)
+// minDist: minimum distance between consecutive points (0 = no filtering)
 function parseSvgPaths(svgContent, opts = {}) {
-  const { targetW = null, targetH = null, mt = 0, mr = 0, mb = 0, ml = 0 } = opts;
+  const { targetW = null, targetH = null, mt = 0, mr = 0, mb = 0, ml = 0, minDist = MIN_DIST_MM } = opts;
 
   const parser = new XMLParser({
     ignoreAttributes: false,
@@ -149,7 +150,7 @@ function parseSvgPaths(svgContent, opts = {}) {
     const push = (x, y) => {
       const pt = { x: x * scaleX + ml, y: y * scaleY + mt };
       const prev = current[current.length - 1];
-      if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= MIN_DIST_MM) {
+      if (!prev || minDist <= 0 || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= minDist) {
         current.push(pt);
       }
     };
@@ -435,6 +436,7 @@ Options:
   --margin-y <mm>      Top+bottom margin (overrides --margin)
   --speed <mm/s>       Drawing speed (default: ${DEFAULT_SPEED})
   --no-optimize        Skip stroke order optimization
+  --no-min-dist        Disable point deduplication (keep all interpolated points)
   --resume             Resume from saved progress
   --bbox               Print bounding box of the drawing and exit
   --dry-run            Print stroke info without sending OSC
@@ -446,12 +448,13 @@ function parseArgs(argv) {
     file: null, paper: null,
     width: null, height: null,
     margin: 0, marginX: null, marginY: null,
-    speed: null, timingBuffer: null, noOptimize: false, resume: false, bbox: false, dryRun: false,
+    speed: null, timingBuffer: null, noOptimize: false, noMinDist: false, resume: false, bbox: false, dryRun: false,
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if      (a === '--dry-run')              opts.dryRun     = true;
     else if (a === '--no-optimize')          opts.noOptimize = true;
+    else if (a === '--no-min-dist')          opts.noMinDist  = true;
     else if (a === '--resume')               opts.resume     = true;
     else if (a === '--bbox')                 opts.bbox       = true;
     else if (a === '--speed'          && args[i+1]) opts.speed         = parseFloat(args[++i]);
@@ -490,7 +493,7 @@ async function main() {
   const ml = mx, mr = mx, mt = my, mb = my;
 
   const svgContent = fs.readFileSync(opts.file, 'utf8');
-  const strokes = parseSvgPaths(svgContent, { targetW: paperW, targetH: paperH, mt, mr, mb, ml });
+  const strokes = parseSvgPaths(svgContent, { targetW: paperW, targetH: paperH, mt, mr, mb, ml, minDist: opts.noMinDist ? 0 : MIN_DIST_MM });
 
   if (strokes.length === 0) {
     console.error('No <path> elements found in SVG.');
@@ -544,7 +547,14 @@ async function main() {
     await sleep(MSG_DELAY_MS);
   }
 
+  const startTime = new Date();
+  console.log(`Start: ${startTime.toLocaleTimeString()}`);
+
   await draw(client, orderedStrokes, speed, timingBuffer, opts.dryRun, opts.file, startFrom);
+
+  const endTime = new Date();
+  const elapsedMin = ((endTime - startTime) / 60000).toFixed(1);
+  console.log(`End:   ${endTime.toLocaleTimeString()} (${elapsedMin} min)`);
 
   client.close();
 }
