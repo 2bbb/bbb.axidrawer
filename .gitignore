@@ -1,5 +1,8 @@
 .venv/
 __pycache__/
+node_modules/
+data/*.order.json
+data/*.progress
 *.pyc
 *.pyo
 .DS_Store
