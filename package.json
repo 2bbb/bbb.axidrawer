@@ -1,0 +1,14 @@
+{
+  "name": "axidrawer-svg",
+  "version": "1.0.0",
+  "description": "Draw SVG files on AxiDraw via OSC",
+  "main": "draw-svg.js",
+  "scripts": {
+    "draw": "node draw-svg.js"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.7.2",
+    "node-osc": "^9.1.0",
+    "svg-path-parser": "^1.1.0"
+  }
+}
