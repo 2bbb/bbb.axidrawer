@@ -12,7 +12,9 @@ const OSC_PORT = 9000;
 const CURVE_STEPS = 20;      // line segments per bezier curve
 const MSG_DELAY_MS = 5;      // minimum delay between UDP messages
 const PEN_DELAY_MS = 300;    // pen up/down servo settle time
-const DEFAULT_TIMING_BUFFER = 1.4;  // margin over theoretical move time
+// <1.0: Node.js sends next command before current finishes → Python queues it
+// → EBB FIFO receives next LM before current completes → velocity-continuous motion
+const DEFAULT_TIMING_BUFFER = 0.9;
 const DEFAULT_SPEED = 50.0;  // mm/s, must match Python default
 
 // --- Math helpers ---

@@ -70,6 +70,15 @@ class EBB:
             duration_ms = 1
         self.send(f"SM,{int(duration_ms)},{int(axis1_steps)},{int(axis2_steps)}")
 
+    def linear_move(self, rate1, steps1, accel1, rate2, steps2, accel2, clear=3):
+        """LM command: EBB firmware handles step timing via accumulator.
+        rate = steps_per_sec * (2^31 / 25000)
+        accel = rate delta per 40µs tick (0 = constant velocity)
+        clear: 0=keep accum, 1=clear axis1, 2=clear axis2, 3=clear both
+        """
+        self.send(f"LM,{int(rate1)},{int(steps1)},{int(accel1)}"
+                  f",{int(rate2)},{int(steps2)},{int(accel2)},{clear}")
+
     def is_moving(self):
         resp = self.query("QM")
         parts = resp.split(",")

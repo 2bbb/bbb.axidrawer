@@ -5,6 +5,22 @@ import threading
 import time
 from ebb import EBB, STEPS_PER_MM
 
+# LM accumulator constant: steps/sec → EBB rate value
+_LM_ACCUM = 0x80000000  # 2^31
+_LM_CLOCK = 25000       # EBB internal clock Hz
+
+# Sleep this fraction of move duration before returning to worker loop.
+# The remaining fraction is "borrowed" so the next LM command can be queued
+# in EBB FIFO before the current move finishes — eliminating stop-start.
+_LOOKAHEAD_FACTOR = 0.90
+
+
+def _steps_to_rate(steps, duration_s):
+    """Convert (steps, duration_s) to EBB LM rate value."""
+    if duration_s <= 0 or steps == 0:
+        return 0
+    return int(abs(steps) / duration_s * _LM_ACCUM / _LM_CLOCK)
+
 logger = logging.getLogger(__name__)
 
 A3_WIDTH_MM = 430.0
@@ -36,17 +52,28 @@ class Plotter:
             self._worker_thread.join(timeout=2)
 
     def _worker(self):
+        in_stroke = False  # True while drawing consecutive moves (pen down)
         while self._running:
             try:
                 cmd = self._cmd_queue.get(timeout=0.05)
             except queue.Empty:
+                in_stroke = False
                 continue
-            self._execute(cmd)
 
-    def _execute(self, cmd):
+            # First move of a stroke clears EBB accumulator; subsequent moves
+            # keep it (clear=0) so the FIFO transition is velocity-continuous.
+            if cmd[0] == "move":
+                clear = 0 if in_stroke else 3
+                self._execute(cmd, clear=clear)
+                in_stroke = True
+            else:
+                in_stroke = False
+                self._execute(cmd)
+
+    def _execute(self, cmd, clear=3):
         name = cmd[0]
         if name == "move":
-            self._do_move(cmd[1], cmd[2])
+            self._do_move(cmd[1], cmd[2], clear=clear)
         elif name == "home":
             self._do_home()
         elif name == "pen":
@@ -72,7 +99,7 @@ class Plotter:
                 self.y = 0
             logger.info("Calibrated - position reset to (0,0)")
 
-    def _do_move(self, target_x, target_y):
+    def _do_move(self, target_x, target_y, clear=3):
         target_x = max(0, min(A3_WIDTH_MM, target_x))
         target_y = max(0, min(A3_HEIGHT_MM, target_y))
 
@@ -88,16 +115,25 @@ class Plotter:
         steps_y = dy * STEPS_PER_MM
         motor1 = steps_x + steps_y
         motor2 = steps_x - steps_y
-        duration_ms = (dist / self.speed) * 1000.0
-        duration_ms = max(1, min(60000, duration_ms))
+        duration_s = max(0.001, min(60.0, dist / self.speed))
 
-        logger.info(
-            "Move: (%.1f, %.1f) -> (%.1f, %.1f) dist=%.1fmm dur=%.0fms m1=%d m2=%d",
-            self.x, self.y, target_x, target_y, dist, duration_ms, motor1, motor2,
+        rate1 = _steps_to_rate(motor1, duration_s)
+        rate2 = _steps_to_rate(motor2, duration_s)
+
+        logger.debug(
+            "LM: (%.1f,%.1f)->(%.1f,%.1f) dist=%.2fmm dur=%.0fms r1=%d r2=%d",
+            self.x, self.y, target_x, target_y, dist, duration_s * 1000, rate1, rate2,
         )
 
-        self.ebb.stepper_move(duration_ms, motor1, motor2)
-        time.sleep(duration_ms / 1000.0)
+        # Send LM; EBB queues it in FIFO if a move is already running.
+        # clear=3 on first segment, clear=0 on subsequent to keep accumulator
+        # continuity and reduce micro-stops at segment boundaries.
+        self.ebb.linear_move(rate1, int(motor1), 0, rate2, int(motor2), 0, clear)
+
+        # Sleep only LOOKAHEAD_FACTOR of the duration. The worker loop will
+        # fetch the next command and dispatch it before this move finishes,
+        # so EBB FIFO never empties mid-stroke.
+        time.sleep(duration_s * _LOOKAHEAD_FACTOR)
 
         with self._lock:
             self.x = target_x
@@ -128,11 +164,12 @@ class Plotter:
         steps_y = dy * STEPS_PER_MM
         motor1 = steps_x + steps_y
         motor2 = steps_x - steps_y
-        duration_ms = (dist / self.speed) * 1000.0
-        duration_ms = max(1, min(60000, duration_ms))
-        logger.info("Home: (%.1f, %.1f) -> (0, 0) dist=%.1fmm dur=%.0fms", self.x, self.y, dist, duration_ms)
-        self.ebb.stepper_move(duration_ms, motor1, motor2)
-        time.sleep(duration_ms / 1000.0)
+        logger.info("Home: (%.1f, %.1f) -> (0, 0) dist=%.1fmm", self.x, self.y, dist)
+        duration_s = max(0.001, min(60.0, dist / self.speed))
+        rate1 = _steps_to_rate(motor1, duration_s)
+        rate2 = _steps_to_rate(motor2, duration_s)
+        self.ebb.linear_move(rate1, int(motor1), 0, rate2, int(motor2), 0, clear=3)
+        time.sleep(duration_s)
         with self._lock:
             self.x = 0
             self.y = 0
