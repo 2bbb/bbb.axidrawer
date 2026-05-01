@@ -38,7 +38,6 @@ class Plotter:
         self._cmd_queue = queue.Queue()
         self._worker_thread = None
         self._running = False
-        self._pending_move = None
         self._lock = threading.Lock()
 
     def start(self):
@@ -80,6 +79,10 @@ class Plotter:
             self._do_pen(cmd[1])
         elif name == "pen_height":
             self._do_pen_height(cmd[1])
+        elif name == "pen_delay_buffer":
+            self.ebb.pen_delay_buffer_ms = max(0, int(cmd[1]))
+            logger.info("Pen delay buffer: %dms → calc delay: %dms",
+                        self.ebb.pen_delay_buffer_ms, self.ebb.calc_pen_delay())
         elif name == "speed":
             self.speed = max(1.0, min(380.0, cmd[1]))
             logger.info("Speed set: %.1f mm/s", self.speed)
@@ -143,15 +146,16 @@ class Plotter:
         if state:
             self.ebb.pen_down()
             self.pen_is_down = True
-            logger.info("Pen DOWN")
+            logger.info("Pen DOWN (delay=%dms)", self.ebb.calc_pen_delay())
         else:
             self.ebb.pen_up()
             self.pen_is_down = False
-            logger.info("Pen UP")
+            logger.info("Pen UP (delay=%dms)", self.ebb.calc_pen_delay())
 
     def _do_pen_height(self, value):
         self.ebb.set_pen_height(value)
-        logger.info("Pen height: %.2f", value)
+        logger.info("Pen height: %.3f → calc delay: %dms",
+                    value, self.ebb.calc_pen_delay())
 
     def _do_home(self):
         with self._lock:
@@ -187,6 +191,9 @@ class Plotter:
     def enqueue_pen_height(self, value):
         self._cmd_queue.put(("pen_height", float(value)))
 
+    def enqueue_pen_delay_buffer(self, value):
+        self._cmd_queue.put(("pen_delay_buffer", int(value)))
+
     def enqueue_speed(self, value):
         self._cmd_queue.put(("speed", float(value)))
 
@@ -201,4 +208,12 @@ class Plotter:
 
     def get_status(self):
         with self._lock:
-            return self.x, self.y, self.pen_is_down, self.speed
+            return {
+                "x": self.x,
+                "y": self.y,
+                "pen_down": self.pen_is_down,
+                "speed": self.speed,
+                "pen_height": self.ebb.pen_down_pos,
+                "pen_delay_buffer_ms": self.ebb.pen_delay_buffer_ms,
+                "pen_delay_ms": self.ebb.calc_pen_delay(),
+            }

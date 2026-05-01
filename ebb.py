@@ -8,8 +8,8 @@ logger = logging.getLogger(__name__)
 STEPS_PER_MM = 80
 PEN_HEIGHT_MIN = 7500
 PEN_HEIGHT_MAX = 28000
-PEN_UP_DELAY = 300
-PEN_DOWN_DELAY = 300
+# Time (ms) for servo to travel the full 0→1 range (empirical constant).
+PEN_SERVO_FULL_MS = 400
 
 
 class EBB:
@@ -19,6 +19,11 @@ class EBB:
         self.timeout = timeout
         self._serial = None
         self._lock = threading.Lock()
+
+        # Pen-down servo position (0.0–1.0); pen-up is fixed at 1.0.
+        self.pen_down_pos = 0.5
+        # Extra buffer (ms) added on top of estimated servo travel time.
+        self.pen_delay_buffer_ms = 50
 
     def connect(self):
         self._serial = serial.Serial(
@@ -54,14 +59,21 @@ class EBB:
     def disable_motors(self):
         self.send("EM,0,0")
 
+    def calc_pen_delay(self):
+        """Estimated pen delay: travel from pen_down_pos to 1.0 (up) + buffer."""
+        travel = 1.0 - self.pen_down_pos
+        return max(10, int(travel * PEN_SERVO_FULL_MS) + self.pen_delay_buffer_ms)
+
     def pen_up(self):
-        self.send(f"SP,1,{PEN_UP_DELAY}")
+        self.send(f"SP,1,{self.calc_pen_delay()}")
 
     def pen_down(self):
-        self.send(f"SP,0,{PEN_DOWN_DELAY}")
+        self.send(f"SP,0,{self.calc_pen_delay()}")
 
     def set_pen_height(self, value):
+        """Set pen-down servo position (SC,4). value: 0.0–1.0."""
         value = max(0.0, min(1.0, value))
+        self.pen_down_pos = value
         ebb_val = int(PEN_HEIGHT_MIN + value * (PEN_HEIGHT_MAX - PEN_HEIGHT_MIN))
         self.send(f"SC,4,{ebb_val}")
 
