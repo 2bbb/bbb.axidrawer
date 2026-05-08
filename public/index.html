@@ -116,11 +116,8 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
 
 <header>
   <h1>AxiDrawer</h1>
-  <div class="dot stopped" id="pyDot"></div>
-  <span id="pyLabel" style="color:#555;font-size:11px">stopped</span>
-  <button class="btn-green btn-small" id="btnPyStart">Start</button>
-  <button class="btn-gray  btn-small" id="btnPyStop">Stop</button>
-  <button class="btn-gray  btn-small" id="btnPyRestart">Restart</button>
+  <div class="dot stopped" id="ebbDot"></div>
+  <span id="ebbLabel" style="color:#555;font-size:11px">disconnected</span>
 </header>
 
 <div class="main">
@@ -162,18 +159,18 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
     <div class="sec">Motion</div>
     <div class="row">
       <label>Speed</label>
-      <input type="number" id="inSpeed" value="50" min="1" max="380" step="1">
+      <input type="number" id="inSpeed" value="80" min="1" max="380" step="1">
       <span class="unit">mm/s</span>
     </div>
     <div class="row">
-      <label>Timing</label>
-      <input type="number" id="inTiming" value="0.9" min="0.5" max="2.0" step="0.05">
-      <span class="unit">buf</span>
+      <label>Max accel</label>
+      <input type="number" id="inAccel" value="500" min="50" max="2000" step="50">
+      <span class="unit">mm/s²</span>
     </div>
     <div class="row">
-      <label>Pen delay</label>
-      <input type="number" id="inPenDelay" value="300" min="10" max="2000" step="10">
-      <span class="unit">ms</span>
+      <label>Merge gap</label>
+      <input type="number" id="inMerge" value="1.5" min="0" max="10" step="0.5">
+      <span class="unit">mm</span>
     </div>
 
     <!-- Pen height -->
@@ -246,7 +243,7 @@ function connectWS() {
     const msg = JSON.parse(data);
     switch (msg.type) {
       case 'log':    addLog(msg.src, msg.line); break;
-      case 'python': updatePythonStatus(msg.status); break;
+      case 'status': updateEbbStatus(msg.ebb_connected); break;
       case 'draw':   updateDraw(msg); break;
     }
   };
@@ -308,15 +305,15 @@ function renderPreview() {
 
   // BBox overlay
   if (bboxData) {
-    const { minX, minY, width, height } = bboxData;
+    const { min_x, min_y, width, height } = bboxData;
     ctx.strokeStyle = '#FF6F00';
     ctx.lineWidth   = 1.5;
     ctx.setLineDash([5, 3]);
-    ctx.strokeRect(px(minX), py(minY), width * scale, height * scale);
+    ctx.strokeRect(px(min_x), py(min_y), width * scale, height * scale);
     ctx.setLineDash([]);
     // Corner dots
     ctx.fillStyle = '#FF6F00';
-    for (const [cx2, cy2] of [[minX, minY], [minX+width, minY+height]]) {
+    for (const [cx2, cy2] of [[min_x, min_y], [min_x+width, min_y+height]]) {
       ctx.beginPath(); ctx.arc(px(cx2), py(cy2), 3, 0, Math.PI*2); ctx.fill();
     }
   }
@@ -344,15 +341,11 @@ function addLog(src, text) {
   logEl.scrollTop = logEl.scrollHeight;
 }
 
-// ─── Python status ────────────────────────────────────────────────────────────
-function updatePythonStatus(status) {
-  document.getElementById('pyDot').className   = `dot ${status}`;
-  document.getElementById('pyLabel').textContent = status;
+// ─── EBB status ───────────────────────────────────────────────────────────────
+function updateEbbStatus(connected) {
+  document.getElementById('ebbDot').className    = `dot ${connected ? 'running' : 'stopped'}`;
+  document.getElementById('ebbLabel').textContent = connected ? 'EBB connected' : 'EBB disconnected';
 }
-
-document.getElementById('btnPyStart').onclick   = () => api('/api/python/start', 'POST');
-document.getElementById('btnPyStop').onclick    = () => api('/api/python/stop', 'POST');
-document.getElementById('btnPyRestart').onclick = () => api('/api/python/restart', 'POST');
 
 // ─── Draw progress ────────────────────────────────────────────────────────────
 function updateDraw({ active, current, total }) {
@@ -422,23 +415,23 @@ document.getElementById('inDelayBuf').addEventListener('input', updateDelayCalc)
 updateDelayCalc();
 
 document.getElementById('btnApplyPen').onclick = async () => {
-  const height      = parseFloat(document.getElementById('sliderHeight').value);
-  const delayBuffer = parseInt(document.getElementById('inDelayBuf').value, 10);
-  await api('/api/pen', 'POST', { height, delayBuffer });
-  addLog('sys', `Pen height: ${height.toFixed(2)}  delay buffer: ${delayBuffer}ms`);
+  const height       = parseFloat(document.getElementById('sliderHeight').value);
+  const delay_buffer = parseInt(document.getElementById('inDelayBuf').value, 10);
+  await api('/api/pen', 'POST', { height, delay_buffer });
+  addLog('sys', `Pen height: ${height.toFixed(2)}  delay buffer: ${delay_buffer}ms`);
 };
 
 // ─── BBox ────────────────────────────────────────────────────────────────────
 document.getElementById('btnBbox').onclick = async () => {
   const res = await api('/api/bbox', 'POST', getOpts());
   if (!res || !res.ok) return;
-  const { bbox, strokeCount, warnings = [] } = res;
+  const { bbox, stroke_count, warnings = [] } = res;
   bboxData = bbox;
   document.getElementById('bboxResult').style.display = 'block';
   document.getElementById('bboxDim').textContent =
-    `${bbox.width.toFixed(1)} × ${bbox.height.toFixed(1)} mm  (${strokeCount} strokes)`;
+    `${bbox.width.toFixed(1)} × ${bbox.height.toFixed(1)} mm  (${stroke_count} strokes)`;
   document.getElementById('bboxCoords').textContent =
-    `TL (${bbox.minX.toFixed(1)}, ${bbox.minY.toFixed(1)})  BR (${bbox.maxX.toFixed(1)}, ${bbox.maxY.toFixed(1)})`;
+    `TL (${bbox.min_x.toFixed(1)}, ${bbox.min_y.toFixed(1)})  BR (${bbox.max_x.toFixed(1)}, ${bbox.max_y.toFixed(1)})`;
 
   // Warnings
   const warnBox  = document.getElementById('bboxWarnings');
@@ -468,37 +461,37 @@ document.getElementById('btnBbox').onclick = async () => {
 
 document.getElementById('btnMoveLT').onclick = async () => {
   if (!bboxData) return;
-  await api('/api/move', 'POST', { x: bboxData.minX, y: bboxData.minY });
-  addLog('sys', `Move → TL (${bboxData.minX.toFixed(1)}, ${bboxData.minY.toFixed(1)})`);
+  await api('/api/move', 'POST', { x: bboxData.min_x, y: bboxData.min_y });
+  addLog('sys', `Move → TL (${bboxData.min_x.toFixed(1)}, ${bboxData.min_y.toFixed(1)})`);
 };
 document.getElementById('btnMoveRB').onclick = async () => {
   if (!bboxData) return;
-  await api('/api/move', 'POST', { x: bboxData.maxX, y: bboxData.maxY });
-  addLog('sys', `Move → BR (${bboxData.maxX.toFixed(1)}, ${bboxData.maxY.toFixed(1)})`);
+  await api('/api/move', 'POST', { x: bboxData.max_x, y: bboxData.max_y });
+  addLog('sys', `Move → BR (${bboxData.max_x.toFixed(1)}, ${bboxData.max_y.toFixed(1)})`);
 };
 
 // ─── Draw / Stop ──────────────────────────────────────────────────────────────
 document.getElementById('btnDraw').onclick = async () => {
   const opts = {
     ...getOpts(),
-    resume:    document.getElementById('chkResume').checked,
-    noOptimize: document.getElementById('chkNoOpt').checked,
-    penDelayMs: parseInt(document.getElementById('inPenDelay').value, 10),
+    resume:     document.getElementById('chkResume').checked,
+    no_optimize: document.getElementById('chkNoOpt').checked,
   };
   const res = await api('/api/draw', 'POST', opts);
   if (res && res.ok) {
-    addLog('draw', `Drawing started: ${res.strokeCount} strokes (from ${res.startFrom})`);
+    addLog('draw', `Drawing started: ${res.stroke_count} strokes (from ${res.start_from})`);
   }
 };
 document.getElementById('btnStop').onclick = () => api('/api/draw/stop', 'POST');
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 function getOpts() {
-  const paper  = document.getElementById('selPaper').value;
-  const margin = parseFloat(document.getElementById('inMargin').value || 0);
-  const speed  = parseFloat(document.getElementById('inSpeed').value  || 50);
-  const timing = parseFloat(document.getElementById('inTiming').value || 0.9);
-  const opts   = { margin, speed, timingBuffer: timing };
+  const paper     = document.getElementById('selPaper').value;
+  const margin    = parseFloat(document.getElementById('inMargin').value || 0);
+  const speed     = parseFloat(document.getElementById('inSpeed').value  || 80);
+  const max_accel = parseFloat(document.getElementById('inAccel').value  || 500);
+  const merge_threshold = parseFloat(document.getElementById('inMerge').value || 1.5);
+  const opts = { margin, speed, max_accel, merge_threshold };
   if (paper) {
     opts.paper = paper;
   } else {
@@ -528,8 +521,8 @@ async function api(path, method, body) {
 
 // ─── Init ─────────────────────────────────────────────────────────────────────
 fetch('/api/status').then(r => r.json()).then(s => {
-  updatePythonStatus(s.python);
-  if (s.hasSvg) {
+  updateEbbStatus(s.ebb_connected);
+  if (s.has_svg) {
     document.getElementById('dropText').textContent = '✓ (file loaded)';
     dropzone.classList.add('loaded');
   }
