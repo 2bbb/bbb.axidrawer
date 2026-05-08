@@ -184,8 +184,9 @@ hr { border: none; border-top: 1px solid var(--border-faint); margin: 10px 0; }
     <div class="sec">Device</div>
     <div class="row">
       <label>Port</label>
-      <input type="text" id="inPort" list="portList" placeholder="auto-detect" spellcheck="false" autocomplete="off" style="min-width:0">
-      <datalist id="portList"></datalist>
+      <select id="inPort" style="min-width:0">
+        <option value="" disabled selected>—</option>
+      </select>
       <button class="btn-small" id="btnRefreshPorts" title="Refresh port list" style="flex-shrink:0;padding:3px 7px">⟳</button>
     </div>
     <button class="btn-full" id="btnConnect">Connect</button>
@@ -466,22 +467,40 @@ function updateEbbStatus(connected, port, error) {
 }
 
 // ─── Port list refresh ────────────────────────────────────────────────────────
-async function refreshPorts() {
+async function refreshPorts(savedPort) {
   const btn = document.getElementById('btnRefreshPorts');
   btn.disabled = true;
   const res = await api('/api/ports', 'GET');
   btn.disabled = false;
   if (!res) return;
-  const dl = document.getElementById('portList');
-  dl.innerHTML = '';
-  for (const p of res.ports) {
+
+  const sel = document.getElementById('inPort');
+  const prev = savedPort !== undefined ? savedPort : sel.value;
+  sel.innerHTML = '';
+
+  if (res.ports.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'not found';
+    opt.disabled = true;
+    opt.selected = true;
+    sel.appendChild(opt);
+    sel.style.color = 'rgba(255,80,80,0.8)';
+    return;
+  }
+
+  sel.style.color = '';
+  // If saved port isn't in the list, prepend it so it isn't lost
+  const ports = res.ports.includes(prev) || !prev ? res.ports : [prev, ...res.ports];
+  for (const p of ports) {
     const opt = document.createElement('option');
     opt.value = p;
-    dl.appendChild(opt);
+    opt.textContent = p;
+    if (p === prev) opt.selected = true;
+    sel.appendChild(opt);
   }
-  // Auto-fill if input is empty and exactly one port found
-  const inp = document.getElementById('inPort');
-  if (!inp.value && res.ports.length === 1) inp.value = res.ports[0];
+  // Default to first if nothing was pre-selected
+  if (!prev) sel.selectedIndex = 0;
 }
 document.getElementById('btnRefreshPorts').onclick = refreshPorts;
 
@@ -661,9 +680,10 @@ function scheduleParamsSave() {
   }, 600);
 }
 
-['inSpeed','inAccel','inMerge','inMargin','inPort'].forEach(id =>
+['inSpeed','inAccel','inMerge','inMargin'].forEach(id =>
   document.getElementById(id).addEventListener('input', scheduleParamsSave)
 );
+document.getElementById('inPort').addEventListener('change', scheduleParamsSave);
 ['chkNoOpt','chkNoMerge','selPaper'].forEach(id =>
   document.getElementById(id).addEventListener('change', scheduleParamsSave)
 );
@@ -823,8 +843,6 @@ async function api(path, method, body) {
 }
 
 // ─── Init ─────────────────────────────────────────────────────────────────────
-refreshPorts();
-
 fetch('/api/status').then(r => r.json()).then(s => {
   updateEbbStatus(s.ebb_connected, s.ebb_port, s.ebb_error);
   updateMotorsBtn(s.motors_enabled ?? true);
@@ -832,7 +850,6 @@ fetch('/api/status').then(r => r.json()).then(s => {
 
   // Restore UI params
   const p = s.ui_params || {};
-  if (p.serial_port) document.getElementById('inPort').value = p.serial_port;
   if (p.paper != null) {
     const sel = document.getElementById('selPaper');
     sel.value = p.paper || '';
@@ -858,6 +875,9 @@ fetch('/api/status').then(r => r.json()).then(s => {
     dropzone.classList.add('loaded');
     fetchPreview();
   }
+
+  // Populate port list, pre-selecting the saved port
+  refreshPorts(p.serial_port || '');
 });
 </script>
 </body>
