@@ -61,14 +61,24 @@ DEFAULT_MAX_ACCEL = 500.0  # mm/s²
 DEFAULT_MERGE_THRESHOLD_MM = 1.5
 
 
-def _find_serial_port():
+def _find_serial_port(preferred: str = '') -> Optional[str]:
+    """Resolve serial port.
+    Priority: saved config → auto-detect /dev/tty.usbmodem* → None.
+    """
+    # 1. Config-specified port
+    if preferred:
+        if Path(preferred).exists():
+            logger.info("Using configured serial port: %s", preferred)
+            return preferred
+        logger.warning("Configured port %s not found, falling back to auto-detect", preferred)
+    # 2. Auto-detect
     candidates = sorted(glob.glob('/dev/tty.usbmodem*'))
     if candidates:
         logger.info("Auto-detected serial port: %s", candidates[0])
         return candidates[0]
-    fallback = os.environ.get('SERIAL_PORT', '/dev/ttyUSB0')
-    logger.warning("No /dev/tty.usbmodem* found, using: %s", fallback)
-    return fallback
+    # 3. Nothing found
+    logger.error("No serial port found (config: %r, usbmodem: none)", preferred)
+    return None
 
 
 # ─── App state ────────────────────────────────────────────────────────────────
@@ -90,6 +100,8 @@ DEFAULT_UI_PARAMS = {
     'pen_up_mm': 1.0,
     'pen_down_mm': 3.5,
     'pen_delay_buffer_ms': 50,
+    # Serial port (empty = auto-detect)
+    'serial_port': '',
 }
 
 
@@ -105,6 +117,8 @@ class AppState:
         self.draw_active = False
         self.ws_clients: list[WebSocket] = []
         self.ebb_connected = False
+        self.ebb_port: str = ''        # resolved port path (empty if not found)
+        self.ebb_error: str = ''       # human-readable error (empty if OK)
         self.ui_params: dict = dict(DEFAULT_UI_PARAMS)
 
     def reset_cancel(self):
@@ -142,27 +156,37 @@ async def lifespan(app: FastAPI):
         logger.info("Restored cached SVG (%d bytes)", len(state.svg_string))
 
     # Startup: connect to EBB
-    port = _find_serial_port()
-    state.ebb = EBB(port, SERIAL_BAUDRATE, SERIAL_TIMEOUT)
-    try:
-        state.ebb.connect()
-        state.ebb.enable_motors()
-        # Apply saved (or default) pen config to EBB before first SP command
-        p = state.ui_params
-        state.ebb.pen_delay_buffer_ms = int(p['pen_delay_buffer_ms'])
-        state.ebb.set_pen_positions(p['pen_down_mm'], p['pen_up_mm'])
-        state.ebb.pen_up()
-        state.plotter = Plotter(state.ebb)
-        state.plotter.motors_enabled = True  # enable_motors() was called above
-        state.plotter.start()
-        # Apply saved speed to plotter
-        state.plotter.enqueue_speed(p['speed'])
-        state.engine = DrawEngine(state.ebb, p['max_accel'])
-        state.ebb_connected = True
-        logger.info("EBB connected on %s", port)
-    except Exception as e:
-        logger.error("EBB connection failed: %s — running in mock mode", e)
+    port = _find_serial_port(state.ui_params.get('serial_port', ''))
+    if port is None:
         state.ebb_connected = False
+        state.ebb_port = ''
+        state.ebb_error = 'device not found'
+        logger.error("No serial device found — running in mock mode")
+    else:
+        state.ebb = EBB(port, SERIAL_BAUDRATE, SERIAL_TIMEOUT)
+        try:
+            state.ebb.connect()
+            state.ebb.enable_motors()
+            # Apply saved (or default) pen config to EBB before first SP command
+            p = state.ui_params
+            state.ebb.pen_delay_buffer_ms = int(p['pen_delay_buffer_ms'])
+            state.ebb.set_pen_positions(p['pen_down_mm'], p['pen_up_mm'])
+            state.ebb.pen_up()
+            state.plotter = Plotter(state.ebb)
+            state.plotter.motors_enabled = True  # enable_motors() was called above
+            state.plotter.start()
+            # Apply saved speed to plotter
+            state.plotter.enqueue_speed(p['speed'])
+            state.engine = DrawEngine(state.ebb, p['max_accel'])
+            state.ebb_connected = True
+            state.ebb_port = port
+            state.ebb_error = ''
+            logger.info("EBB connected on %s", port)
+        except Exception as e:
+            logger.error("EBB connection failed: %s — running in mock mode", e)
+            state.ebb_connected = False
+            state.ebb_port = port
+            state.ebb_error = str(e)
 
     yield
 
@@ -289,6 +313,7 @@ class ParamsRequest(BaseModel):
     no_merge: Optional[bool] = None
     paper: Optional[str] = None
     margin: Optional[float] = None
+    serial_port: Optional[str] = None
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -303,6 +328,8 @@ def _status_dict():
     return {
         'type': 'status',
         'ebb_connected': state.ebb_connected,
+        'ebb_port': state.ebb_port,
+        'ebb_error': state.ebb_error,
         'drawing': state.draw_active,
         'has_svg': bool(state.svg_string),
         'svg_name': Path(state.svg_path).name if state.svg_path else None,
@@ -555,6 +582,62 @@ async def params(req: ParamsRequest):
 
 @app.get("/api/status")
 async def status():
+    return _status_dict()
+
+
+@app.post("/api/connect")
+async def connect():
+    """(Re)connect to EBB using the currently saved serial_port config."""
+    if state.draw_active:
+        raise HTTPException(409, "Cannot reconnect while drawing")
+
+    # Tear down existing connection
+    if state.plotter:
+        state.plotter.stop()
+        state.plotter = None
+    if state.ebb_connected and state.ebb:
+        try:
+            state.ebb.pen_up()
+            state.ebb.disable_motors()
+            state.ebb.disconnect()
+        except Exception:
+            pass
+    state.ebb = None
+    state.engine = None
+    state.ebb_connected = False
+    state.ebb_port = ''
+    state.ebb_error = ''
+
+    port = _find_serial_port(state.ui_params.get('serial_port', ''))
+    if port is None:
+        state.ebb_error = 'device not found'
+        await broadcast(_status_dict())
+        return _status_dict()
+
+    state.ebb = EBB(port, SERIAL_BAUDRATE, SERIAL_TIMEOUT)
+    try:
+        state.ebb.connect()
+        state.ebb.enable_motors()
+        p = state.ui_params
+        state.ebb.pen_delay_buffer_ms = int(p['pen_delay_buffer_ms'])
+        state.ebb.set_pen_positions(p['pen_down_mm'], p['pen_up_mm'])
+        state.ebb.pen_up()
+        state.plotter = Plotter(state.ebb)
+        state.plotter.motors_enabled = True
+        state.plotter.start()
+        state.plotter.enqueue_speed(p['speed'])
+        state.engine = DrawEngine(state.ebb, p['max_accel'])
+        state.ebb_connected = True
+        state.ebb_port = port
+        state.ebb_error = ''
+        logger.info("EBB reconnected on %s", port)
+    except Exception as e:
+        logger.error("EBB reconnect failed: %s", e)
+        state.ebb_connected = False
+        state.ebb_port = port
+        state.ebb_error = str(e)
+
+    await broadcast(_status_dict())
     return _status_dict()
 
 

@@ -166,7 +166,8 @@ hr { border: none; border-top: 1px solid var(--border-faint); margin: 10px 0; }
 <header>
   <h1>AxiDrawer</h1>
   <div class="dot stopped" id="ebbDot"></div>
-  <span id="ebbLabel" style="color:rgba(255,255,255,0.3);font-size:11px;letter-spacing:0.05em">disconnected</span>
+  <span id="ebbLabel" style="color:rgba(255,255,255,0.3);font-size:11px;letter-spacing:0.05em;font-variant-numeric:tabular-nums">—</span>
+  <span id="ebbError" style="display:none;color:rgba(255,80,80,0.9);font-size:11px;letter-spacing:0.05em"></span>
 </header>
 
 <div class="main">
@@ -178,6 +179,14 @@ hr { border: none; border-top: 1px solid var(--border-faint); margin: 10px 0; }
       <div id="dropText">Drop SVG here or click to browse</div>
     </div>
     <input type="file" id="fileInput" accept=".svg">
+
+    <!-- Device -->
+    <div class="sec">Device</div>
+    <div class="row">
+      <label>Port</label>
+      <input type="text" id="inPort" placeholder="auto-detect" spellcheck="false">
+    </div>
+    <button class="btn-full" id="btnConnect">⟳ Connect</button>
 
     <!-- Paper / margin -->
     <div class="sec">Paper & Layout</div>
@@ -325,7 +334,7 @@ function connectWS() {
     switch (msg.type) {
       case 'log':    addLog(msg.src, msg.line); break;
       case 'status':
-        updateEbbStatus(msg.ebb_connected);
+        updateEbbStatus(msg.ebb_connected, msg.ebb_port, msg.ebb_error);
         if (msg.motors_enabled !== undefined) updateMotorsBtn(msg.motors_enabled);
         if (msg.x !== undefined) updatePosDisplay(msg.x, msg.y);
         break;
@@ -431,10 +440,40 @@ function addLog(src, text) {
 }
 
 // ─── EBB status ───────────────────────────────────────────────────────────────
-function updateEbbStatus(connected) {
-  document.getElementById('ebbDot').className    = `dot ${connected ? 'running' : 'stopped'}`;
-  document.getElementById('ebbLabel').textContent = connected ? 'EBB connected' : 'EBB disconnected';
+function updateEbbStatus(connected, port, error) {
+  const dot   = document.getElementById('ebbDot');
+  const label = document.getElementById('ebbLabel');
+  const errEl = document.getElementById('ebbError');
+
+  if (connected) {
+    dot.className        = 'dot running';
+    label.textContent    = port || 'connected';
+    label.style.display  = '';
+    errEl.style.display  = 'none';
+  } else if (error) {
+    dot.className        = 'dot error';
+    label.style.display  = 'none';
+    errEl.textContent    = error;
+    errEl.style.display  = '';
+  } else {
+    dot.className        = 'dot stopped';
+    label.textContent    = 'disconnected';
+    label.style.display  = '';
+    errEl.style.display  = 'none';
+  }
 }
+
+// ─── Connect button ───────────────────────────────────────────────────────────
+document.getElementById('btnConnect').onclick = async () => {
+  const port = document.getElementById('inPort').value.trim();
+  // Save port to params first, then reconnect
+  await api('/api/params', 'POST', { serial_port: port });
+  const res = await api('/api/connect', 'POST');
+  if (res) updateEbbStatus(res.ebb_connected, res.ebb_port, res.ebb_error);
+  addLog('sys', res?.ebb_connected
+    ? `Connected: ${res.ebb_port}`
+    : `Connect failed: ${res?.ebb_error || 'unknown error'}`);
+};
 
 // ─── Draw progress ────────────────────────────────────────────────────────────
 let _drawStartTime = null;
@@ -594,12 +633,13 @@ function scheduleParamsSave() {
       no_merge:        document.getElementById('chkNoMerge').checked,
       paper:           document.getElementById('selPaper').value || null,
       margin:          parseFloat(document.getElementById('inMargin').value) || 0,
+      serial_port:     document.getElementById('inPort').value.trim(),
     };
     api('/api/params', 'POST', body);
   }, 600);
 }
 
-['inSpeed','inAccel','inMerge','inMargin'].forEach(id =>
+['inSpeed','inAccel','inMerge','inMargin','inPort'].forEach(id =>
   document.getElementById(id).addEventListener('input', scheduleParamsSave)
 );
 ['chkNoOpt','chkNoMerge','selPaper'].forEach(id =>
@@ -762,12 +802,13 @@ async function api(path, method, body) {
 
 // ─── Init ─────────────────────────────────────────────────────────────────────
 fetch('/api/status').then(r => r.json()).then(s => {
-  updateEbbStatus(s.ebb_connected);
+  updateEbbStatus(s.ebb_connected, s.ebb_port, s.ebb_error);
   updateMotorsBtn(s.motors_enabled ?? true);
   updatePosDisplay(s.x ?? 0, s.y ?? 0);
 
   // Restore UI params
   const p = s.ui_params || {};
+  if (p.serial_port) document.getElementById('inPort').value = p.serial_port;
   if (p.paper != null) {
     const sel = document.getElementById('selPaper');
     sel.value = p.paper || '';
