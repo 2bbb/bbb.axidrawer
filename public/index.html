@@ -91,11 +91,16 @@ button:hover:not(:disabled) { opacity: .85; }
 #bboxWarnings .warn-title { font-weight: bold; margin-bottom: 2px; }
 #bboxWarnings .warn-item  { color: #e0a800; }
 
-/* Progress bar */
-#progressWrap { padding: 8px 14px; background: #1a1a1a; border-top: 1px solid #2a2a2a; flex-shrink: 0; }
-#progressBar  { height: 4px; background: #333; border-radius: 2px; overflow: hidden; }
-#progressFill { height: 100%; background: #1565C0; width: 0%; transition: width .3s; }
-#progressText { font-size: 11px; color: #666; margin-top: 3px; }
+/* Progress strip (below preview) */
+#progressStrip {
+  flex-shrink: 0; padding: 6px 12px;
+  background: #141414; border-top: 1px solid #222; border-bottom: 1px solid #222;
+}
+#progressBar  { height: 5px; background: #252525; border-radius: 3px; overflow: hidden; margin-bottom: 4px; }
+#progressFill { height: 100%; background: #1565C0; width: 0%; transition: width .25s linear; }
+#progressMeta { display: flex; justify-content: space-between; font-size: 11px; color: #555; }
+#progressLabel { color: #666; }
+#progressEta   { color: #666; }
 
 /* Log */
 #log {
@@ -234,11 +239,14 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
       <canvas id="previewCanvas"></canvas>
       <div id="previewEmpty">Preview appears after loading a file</div>
     </div>
-    <div id="log"></div>
-    <div id="progressWrap">
+    <div id="progressStrip">
       <div id="progressBar"><div id="progressFill"></div></div>
-      <div id="progressText">—</div>
+      <div id="progressMeta">
+        <span id="progressLabel">—</span>
+        <span id="progressEta"></span>
+      </div>
     </div>
+    <div id="log"></div>
   </div>
 </div>
 
@@ -360,16 +368,49 @@ function updateEbbStatus(connected) {
 }
 
 // ─── Draw progress ────────────────────────────────────────────────────────────
+let _drawStartTime = null;
+let _drawStartStroke = 0;
+
+function fmtTime(sec) {
+  sec = Math.round(sec);
+  if (sec < 60)  return `${sec}s`;
+  if (sec < 3600) return `${Math.floor(sec/60)}m ${sec%60}s`;
+  return `${Math.floor(sec/3600)}h ${Math.floor((sec%3600)/60)}m`;
+}
+
 function updateDraw({ active, current, total }) {
   document.getElementById('btnDraw').disabled = !!active;
   document.getElementById('btnStop').disabled = !active;
+
+  if (active && _drawStartTime === null) {
+    _drawStartTime   = Date.now();
+    _drawStartStroke = current || 0;
+  }
+  if (!active) { _drawStartTime = null; }
+
+  const label = document.getElementById('progressLabel');
+  const eta   = document.getElementById('progressEta');
+
   if (active && total) {
     const pct = Math.round((current / total) * 100);
     document.getElementById('progressFill').style.width = pct + '%';
-    document.getElementById('progressText').textContent = `Stroke ${current}/${total}  (${pct}%)`;
-  } else if (!active) {
+    label.textContent = `Stroke ${current} / ${total}  (${pct}%)`;
+    label.style.color = '#aaa';
+
+    const done = current - _drawStartStroke;
+    if (done > 0 && _drawStartTime) {
+      const elapsed = (Date.now() - _drawStartTime) / 1000;
+      const rate    = elapsed / done;                 // sec/stroke
+      const remain  = (total - current) * rate;
+      eta.textContent = remain > 1 ? `~${fmtTime(remain)} remaining` : 'almost done';
+    } else {
+      eta.textContent = '';
+    }
+  } else {
     document.getElementById('progressFill').style.width = '0%';
-    document.getElementById('progressText').textContent = '—';
+    label.textContent = '—';
+    label.style.color = '#555';
+    eta.textContent   = '';
   }
 }
 
@@ -565,9 +606,38 @@ async function api(path, method, body) {
 // ─── Init ─────────────────────────────────────────────────────────────────────
 fetch('/api/status').then(r => r.json()).then(s => {
   updateEbbStatus(s.ebb_connected);
+
+  // Restore UI params
+  const p = s.ui_params || {};
+  if (p.paper != null) {
+    const sel = document.getElementById('selPaper');
+    sel.value = p.paper || '';
+    document.getElementById('rowCustom').style.display = p.paper ? 'none' : 'flex';
+  }
+  if (p.margin    != null) document.getElementById('inMargin').value = p.margin;
+  if (p.speed     != null) document.getElementById('inSpeed').value  = p.speed;
+  if (p.max_accel != null) document.getElementById('inAccel').value  = p.max_accel;
+  if (p.merge_threshold != null) document.getElementById('inMerge').value = p.merge_threshold;
+  if (p.no_optimize)  document.getElementById('chkNoOpt').checked = true;
+
+  // Restore pen params
+  if (s.pen_height_mm != null) {
+    document.getElementById('sliderHeight').value = s.pen_height_mm;
+  }
+  if (s.pen_lift_mm != null) {
+    document.getElementById('sliderLift').value = s.pen_lift_mm;
+  }
+  if (s.pen_delay_buffer_ms != null) {
+    document.getElementById('inDelayBuf').value = s.pen_delay_buffer_ms;
+  }
+  updateDelayCalc();
+
+  // Restore SVG state + preview
   if (s.has_svg) {
-    document.getElementById('dropText').textContent = '✓ (file loaded)';
+    const name = s.svg_name || 'cached file';
+    document.getElementById('dropText').textContent = `✓ ${name}`;
     dropzone.classList.add('loaded');
+    fetchPreview();
   }
 });
 </script>

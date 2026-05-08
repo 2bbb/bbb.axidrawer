@@ -73,6 +73,20 @@ def _find_serial_port():
 
 # ─── App state ────────────────────────────────────────────────────────────────
 
+_SVG_CACHE_PATH = '/tmp/axidrawer-upload.svg'
+_PARAMS_CACHE_PATH = '/tmp/axidrawer-params.json'
+
+DEFAULT_UI_PARAMS = {
+    'paper': 'a3',
+    'margin': 20.0,
+    'speed': DEFAULT_SPEED,
+    'max_accel': DEFAULT_MAX_ACCEL,
+    'merge_threshold': DEFAULT_MERGE_THRESHOLD_MM,
+    'no_optimize': False,
+    'no_merge': False,
+}
+
+
 class AppState:
     def __init__(self):
         self.ebb: Optional[EBB] = None
@@ -85,9 +99,25 @@ class AppState:
         self.draw_active = False
         self.ws_clients: list[WebSocket] = []
         self.ebb_connected = False
+        self.ui_params: dict = dict(DEFAULT_UI_PARAMS)
 
     def reset_cancel(self):
         self.cancel_event = asyncio.Event()
+
+    def save_params(self):
+        try:
+            with open(_PARAMS_CACHE_PATH, 'w') as f:
+                json.dump(self.ui_params, f)
+        except OSError:
+            pass
+
+    def load_params(self):
+        try:
+            with open(_PARAMS_CACHE_PATH) as f:
+                saved = json.load(f)
+            self.ui_params.update(saved)
+        except (OSError, json.JSONDecodeError):
+            pass
 
 
 state = AppState()
@@ -97,6 +127,14 @@ state = AppState()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Restore cached SVG and params
+    state.load_params()
+    svg_cache = Path(_SVG_CACHE_PATH)
+    if svg_cache.exists():
+        state.svg_string = svg_cache.read_text()
+        state.svg_path = str(svg_cache)
+        logger.info("Restored cached SVG (%d bytes)", len(state.svg_string))
+
     # Startup: connect to EBB
     port = _find_serial_port()
     state.ebb = EBB(port, SERIAL_BAUDRATE, SERIAL_TIMEOUT)
@@ -244,6 +282,8 @@ def _status_dict():
         'ebb_connected': state.ebb_connected,
         'drawing': state.draw_active,
         'has_svg': bool(state.svg_string),
+        'svg_name': Path(state.svg_path).name if state.svg_path else None,
+        'ui_params': state.ui_params,
         **plotter_status,
     }
 
@@ -264,8 +304,10 @@ def _load_progress():
 async def upload(svg: UploadFile = File(...)):
     content = await svg.read()
     state.svg_string = content.decode('utf-8')
-    state.svg_path = '/tmp/axidrawer-upload.svg'
+    state.svg_path = _SVG_CACHE_PATH
     Path(state.svg_path).write_text(state.svg_string)
+    # clear stale progress
+    Path(state.svg_path + '.progress').unlink(missing_ok=True)
     return {'ok': True, 'name': svg.filename, 'size': len(state.svg_string)}
 
 
@@ -285,6 +327,11 @@ async def preview(opts: ParseOptions):
     _require_svg()
     parse_opts, paper = opts.to_svg_opts(min_dist_override=2.0)
     strokes, _ = parse_svg(state.svg_string, parse_opts)
+    # Persist layout params
+    state.ui_params.update({k: v for k, v in {
+        'paper': opts.paper, 'margin': opts.margin,
+    }.items() if v is not None})
+    state.save_params()
     paper_info = paper or PAPER_SIZES.get('a3')
 
     # Compact format: [[x, y, x, y, ...], ...]
@@ -319,6 +366,18 @@ async def draw(opts: DrawOptions):
         do_order=not opts.no_optimize,
         do_merge=not opts.no_merge,
     )
+
+    # Persist UI params
+    state.ui_params.update({
+        'paper': opts.paper,
+        'margin': opts.margin,
+        'speed': opts.speed,
+        'max_accel': opts.max_accel,
+        'merge_threshold': opts.merge_threshold,
+        'no_optimize': opts.no_optimize,
+        'no_merge': opts.no_merge,
+    })
+    state.save_params()
 
     state.reset_cancel()
     state.draw_active = True
