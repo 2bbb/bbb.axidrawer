@@ -187,6 +187,13 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
       <span class="calc" id="delayCalc">~250ms</span>
     </div>
     <button class="btn-gray btn-full" id="btnApplyPen">Apply pen config</button>
+    <div id="penStatus" style="display:none;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:4px;padding:6px 8px;margin-bottom:5px;font-size:11px;color:#888">
+      <span id="penStatusText"></span>
+    </div>
+    <div style="display:flex;gap:5px;margin-bottom:5px">
+      <button class="btn-gray btn-small" style="flex:1" id="btnPenDown">↓ Pen Down</button>
+      <button class="btn-gray btn-small" style="flex:1" id="btnPenUp">↑ Pen Up</button>
+    </div>
 
     <hr>
 
@@ -417,9 +424,34 @@ updateDelayCalc();
 document.getElementById('btnApplyPen').onclick = async () => {
   const height       = parseFloat(document.getElementById('sliderHeight').value);
   const delay_buffer = parseInt(document.getElementById('inDelayBuf').value, 10);
-  await api('/api/pen', 'POST', { height, delay_buffer });
+  const res = await api('/api/pen', 'POST', { height, delay_buffer });
+  if (res && res.ok) showPenStatus(res);
   addLog('sys', `Pen height: ${height.toFixed(2)}  delay buffer: ${delay_buffer}ms`);
 };
+
+document.getElementById('btnPenDown').onclick = async () => {
+  const res = await api('/api/pen', 'POST', { state: 1 });
+  if (res && res.ok) showPenStatus(res);
+  addLog('sys', 'Pen DOWN');
+};
+document.getElementById('btnPenUp').onclick = async () => {
+  const res = await api('/api/pen', 'POST', { state: 0 });
+  if (res && res.ok) showPenStatus(res);
+  addLog('sys', 'Pen UP');
+};
+
+function showPenStatus(res) {
+  const el = document.getElementById('penStatus');
+  const txt = document.getElementById('penStatusText');
+  if (res.pen_height == null) return;
+  const state = res.pen_down ? '▼ DOWN' : '▲ UP';
+  txt.textContent =
+    `EBB confirmed — height: ${res.pen_height.toFixed(3)}  ` +
+    `buffer: ${res.pen_delay_buffer_ms}ms  ` +
+    `delay: ${res.pen_delay_ms}ms  ` +
+    `pen: ${state}`;
+  el.style.display = 'block';
+}
 
 // ─── BBox ────────────────────────────────────────────────────────────────────
 document.getElementById('btnBbox').onclick = async () => {

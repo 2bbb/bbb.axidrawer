@@ -388,7 +388,15 @@ async def pen(req: PenRequest):
         state.plotter.enqueue_pen_delay_buffer(req.delay_buffer)
     if req.state is not None:
         state.plotter.enqueue_pen(bool(req.state))
-    return {'ok': True}
+    # Return current pen config so the UI can show confirmed values
+    s = state.plotter.get_status()
+    return {
+        'ok': True,
+        'pen_height': s['pen_height'],
+        'pen_delay_buffer_ms': s['pen_delay_buffer_ms'],
+        'pen_delay_ms': s['pen_delay_ms'],
+        'pen_down': s['pen_down'],
+    }
 
 
 @app.get("/api/status")
