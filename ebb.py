@@ -8,11 +8,13 @@ logger = logging.getLogger(__name__)
 STEPS_PER_MM = 80
 PEN_HEIGHT_MIN = 7500
 PEN_HEIGHT_MAX = 28000
-# Fixed servo units lifted above pen-down when going to pen-up.
-# SC,5 is always set to SC,4 + PEN_LIFT_EBB, guaranteeing pen-up > pen-down.
-# 4000 units ≈ 78ms of servo travel (4000/20500 × 400ms).
-PEN_LIFT_EBB   = 4000
-# Time (ms) for servo to travel the full 0→1 range (empirical constant).
+# Physical travel of the pen tip across the full servo range (mm).
+# Approximate for AxiDraw SE/A3 — measure empirically if accuracy matters:
+#   lower pen to just touch paper → note that as 0mm reference.
+PEN_TRAVEL_MM = 6.0
+# Default lift above pen-down position (mm).
+PEN_LIFT_MM_DEFAULT = 1.0
+# Time (ms) for servo to travel the full physical range (empirical constant).
 PEN_SERVO_FULL_MS = 400
 
 
@@ -24,10 +26,12 @@ class EBB:
         self._serial = None
         self._lock = threading.Lock()
 
-        # Pen-down servo position (0.0–1.0).
-        self.pen_down_pos = 0.5
-        # Lift delta in EBB servo units (SC,5 = SC,4 + pen_lift_ebb).
-        self.pen_lift_ebb = PEN_LIFT_EBB
+        # Physical travel range — can be overridden after construction for calibration.
+        self.PEN_TRAVEL_MM = PEN_TRAVEL_MM
+        # Pen-down height in mm (0 = lowest / most contact, PEN_TRAVEL_MM = highest).
+        self.pen_height_mm = PEN_TRAVEL_MM / 2
+        # How much the pen lifts above pen_height_mm when going up (mm).
+        self.pen_lift_mm = PEN_LIFT_MM_DEFAULT
         # Extra buffer (ms) added on top of estimated servo travel time.
         self.pen_delay_buffer_ms = 50
 
@@ -65,12 +69,14 @@ class EBB:
     def disable_motors(self):
         self.send("EM,0,0")
 
+    def _mm_to_ebb(self, mm):
+        """Convert mm to EBB servo units."""
+        fraction = max(0.0, min(1.0, mm / self.PEN_TRAVEL_MM))
+        return int(PEN_HEIGHT_MIN + fraction * (PEN_HEIGHT_MAX - PEN_HEIGHT_MIN))
+
     def calc_pen_delay(self):
-        """Estimated servo travel time for pen lift + buffer.
-        Travel distance is always pen_lift_ebb units (constant regardless of height).
-        """
-        full_range = PEN_HEIGHT_MAX - PEN_HEIGHT_MIN
-        lift_fraction = self.pen_lift_ebb / full_range
+        """Estimated servo travel time for pen lift + buffer."""
+        lift_fraction = self.pen_lift_mm / self.PEN_TRAVEL_MM
         return max(10, int(lift_fraction * PEN_SERVO_FULL_MS) + self.pen_delay_buffer_ms)
 
     def pen_up(self):
@@ -79,19 +85,23 @@ class EBB:
     def pen_down(self):
         self.send(f"SP,0,{self.calc_pen_delay()}")
 
-    def set_pen_height(self, value):
-        """Set pen-down (SC,4) and pen-up (SC,5) servo positions.
+    def set_pen_height(self, height_mm, lift_mm=None):
+        """Set pen-down (SC,4) and pen-up (SC,5) positions.
 
-        SC,5 is always SC,4 + pen_lift_ebb, so pen-up is always above pen-down
-        regardless of the height value. value: 0.0–1.0.
+        height_mm: pen-down position in mm (0 = lowest, PEN_TRAVEL_MM = highest).
+        lift_mm:   how much to lift above height_mm for pen-up (default: self.pen_lift_mm).
+        SC,5 is always above SC,4, so pen-up can never be below pen-down.
         """
-        value = max(0.0, min(1.0, value))
-        self.pen_down_pos = value
-        down_ebb = int(PEN_HEIGHT_MIN + value * (PEN_HEIGHT_MAX - PEN_HEIGHT_MIN))
-        up_ebb   = min(PEN_HEIGHT_MAX, down_ebb + self.pen_lift_ebb)
+        height_mm = max(0.0, min(PEN_TRAVEL_MM, float(height_mm)))
+        if lift_mm is not None:
+            self.pen_lift_mm = max(0.1, float(lift_mm))
+        self.pen_height_mm = height_mm
+        down_ebb = self._mm_to_ebb(height_mm)
+        up_ebb   = min(PEN_HEIGHT_MAX, self._mm_to_ebb(height_mm + self.pen_lift_mm))
         self.send(f"SC,4,{down_ebb}")
         self.send(f"SC,5,{up_ebb}")
-        logger.debug("Pen height: down=%d up=%d lift=%d", down_ebb, up_ebb, up_ebb - down_ebb)
+        logger.debug("Pen height: %.2fmm (down=%d) lift=%.2fmm (up=%d)",
+                     height_mm, down_ebb, self.pen_lift_mm, up_ebb)
 
     def stepper_move(self, duration_ms, axis1_steps, axis2_steps):
         if duration_ms < 1:

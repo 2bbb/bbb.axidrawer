@@ -224,8 +224,8 @@ class MoveRequest(BaseModel):
 
 
 class PenRequest(BaseModel):
-    height: Optional[float] = None
-    lift: Optional[int] = None       # pen lift in EBB servo units (SC,5 - SC,4)
+    height: Optional[float] = None   # pen-down height in mm
+    lift: Optional[float] = None     # pen lift above height in mm
     delay_buffer: Optional[int] = None
     state: Optional[int] = None
 
@@ -395,8 +395,9 @@ async def pen(req: PenRequest):
     s = state.plotter.get_status()
     return {
         'ok': True,
-        'pen_height': s['pen_height'],
-        'pen_lift_ebb': s['pen_lift_ebb'],
+        'pen_height_mm': s['pen_height_mm'],
+        'pen_lift_mm': s['pen_lift_mm'],
+        'pen_travel_mm': s['pen_travel_mm'],
         'pen_delay_buffer_ms': s['pen_delay_buffer_ms'],
         'pen_delay_ms': s['pen_delay_ms'],
         'pen_down': s['pen_down'],

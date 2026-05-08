@@ -79,16 +79,14 @@ class Plotter:
             self._do_pen(cmd[1])
         elif name == "pen_height":
             self._do_pen_height(cmd[1])
+        elif name == "pen_lift":
+            self.ebb.set_pen_height(self.ebb.pen_height_mm, lift_mm=cmd[1])
+            logger.info("Pen lift: %.2fmm → calc delay: %dms",
+                        self.ebb.pen_lift_mm, self.ebb.calc_pen_delay())
         elif name == "pen_delay_buffer":
             self.ebb.pen_delay_buffer_ms = max(0, int(cmd[1]))
             logger.info("Pen delay buffer: %dms → calc delay: %dms",
                         self.ebb.pen_delay_buffer_ms, self.ebb.calc_pen_delay())
-        elif name == "pen_lift":
-            self.ebb.pen_lift_ebb = max(500, min(10000, int(cmd[1])))
-            # Re-apply height so SC,5 is updated immediately
-            self.ebb.set_pen_height(self.ebb.pen_down_pos)
-            logger.info("Pen lift: %d EBB units → calc delay: %dms",
-                        self.ebb.pen_lift_ebb, self.ebb.calc_pen_delay())
         elif name == "speed":
             self.speed = max(1.0, min(380.0, cmd[1]))
             logger.info("Speed set: %.1f mm/s", self.speed)
@@ -158,10 +156,10 @@ class Plotter:
             self.pen_is_down = False
             logger.info("Pen UP (delay=%dms)", self.ebb.calc_pen_delay())
 
-    def _do_pen_height(self, value):
-        self.ebb.set_pen_height(value)
-        logger.info("Pen height: %.3f → calc delay: %dms",
-                    value, self.ebb.calc_pen_delay())
+    def _do_pen_height(self, height_mm):
+        self.ebb.set_pen_height(height_mm)
+        logger.info("Pen height: %.2fmm → calc delay: %dms",
+                    self.ebb.pen_height_mm, self.ebb.calc_pen_delay())
 
     def _do_home(self):
         with self._lock:
@@ -219,11 +217,12 @@ class Plotter:
                 "y": self.y,
                 "pen_down": self.pen_is_down,
                 "speed": self.speed,
-                "pen_height": self.ebb.pen_down_pos,
-                "pen_lift_ebb": self.ebb.pen_lift_ebb,
+                "pen_height_mm": self.ebb.pen_height_mm,
+                "pen_lift_mm": self.ebb.pen_lift_mm,
+                "pen_travel_mm": self.ebb.PEN_TRAVEL_MM if hasattr(self.ebb, 'PEN_TRAVEL_MM') else 6.0,
                 "pen_delay_buffer_ms": self.ebb.pen_delay_buffer_ms,
                 "pen_delay_ms": self.ebb.calc_pen_delay(),
             }
 
-    def enqueue_pen_lift(self, value):
-        self._cmd_queue.put(("pen_lift", int(value)))
+    def enqueue_pen_lift(self, value_mm):
+        self._cmd_queue.put(("pen_lift", float(value_mm)))

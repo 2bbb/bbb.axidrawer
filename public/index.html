@@ -177,19 +177,19 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
     <div class="sec">Pen</div>
     <div class="row">
       <label>Height</label>
-      <input type="range" id="sliderHeight" min="0" max="1" step="0.01" value="0.5">
-      <span class="calc" id="heightVal">0.50</span>
+      <input type="range" id="sliderHeight" min="0" max="6" step="0.1" value="3.0">
+      <span class="calc" id="heightVal">3.0 mm</span>
     </div>
     <div class="row">
       <label>Lift</label>
-      <input type="range" id="sliderLift" min="500" max="10000" step="500" value="4000">
-      <span class="calc" id="liftVal">4000</span>
+      <input type="range" id="sliderLift" min="0.2" max="3.0" step="0.1" value="1.0">
+      <span class="calc" id="liftVal">1.0 mm</span>
     </div>
     <div class="row">
       <label>Buffer</label>
       <input type="number" id="inDelayBuf" value="50" min="0" max="500" step="10">
       <span class="unit">ms</span>
-      <span class="calc" id="delayCalc">~78ms</span>
+      <span class="calc" id="delayCalc">~17ms</span>
     </div>
     <button class="btn-gray btn-full" id="btnApplyPen">Apply pen config</button>
     <div id="penStatus" style="display:none;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:4px;padding:6px 8px;margin-bottom:5px;font-size:11px;color:#888">
@@ -415,14 +415,15 @@ document.getElementById('selPaper').addEventListener('change', function() {
 });
 
 // ─── Pen height slider ────────────────────────────────────────────────────────
+const PEN_TRAVEL_MM = 6.0;  // must match ebb.py PEN_TRAVEL_MM
+
 function updateDelayCalc() {
   const h    = parseFloat(document.getElementById('sliderHeight').value);
-  const lift = parseInt(document.getElementById('sliderLift').value, 10) || 4000;
+  const lift = parseFloat(document.getElementById('sliderLift').value) || 1.0;
   const buf  = parseInt(document.getElementById('inDelayBuf').value, 10) || 0;
-  // delay = (lift / full_range) * 400ms + buffer
-  const ms   = Math.max(10, Math.floor((lift / 20500) * 400) + buf);
-  document.getElementById('heightVal').textContent = h.toFixed(2);
-  document.getElementById('liftVal').textContent   = lift;
+  const ms   = Math.max(10, Math.floor((lift / PEN_TRAVEL_MM) * 400) + buf);
+  document.getElementById('heightVal').textContent = h.toFixed(1) + ' mm';
+  document.getElementById('liftVal').textContent   = lift.toFixed(1) + ' mm';
   document.getElementById('delayCalc').textContent = `~${ms}ms`;
 }
 document.getElementById('sliderHeight').addEventListener('input', updateDelayCalc);
@@ -432,11 +433,11 @@ updateDelayCalc();
 
 document.getElementById('btnApplyPen').onclick = async () => {
   const height       = parseFloat(document.getElementById('sliderHeight').value);
-  const lift         = parseInt(document.getElementById('sliderLift').value, 10);
+  const lift         = parseFloat(document.getElementById('sliderLift').value);
   const delay_buffer = parseInt(document.getElementById('inDelayBuf').value, 10);
   const res = await api('/api/pen', 'POST', { height, lift, delay_buffer });
   if (res && res.ok) showPenStatus(res);
-  addLog('sys', `Pen height: ${height.toFixed(2)}  lift: ${lift}  buffer: ${delay_buffer}ms`);
+  addLog('sys', `Pen height: ${height.toFixed(1)}mm  lift: ${lift.toFixed(1)}mm  buffer: ${delay_buffer}ms`);
 };
 
 document.getElementById('btnPenDown').onclick = async () => {
@@ -453,11 +454,11 @@ document.getElementById('btnPenUp').onclick = async () => {
 function showPenStatus(res) {
   const el = document.getElementById('penStatus');
   const txt = document.getElementById('penStatusText');
-  if (res.pen_height == null) return;
+  if (res.pen_height_mm == null) return;
   const penState = res.pen_down ? '▼ DOWN' : '▲ UP';
   txt.textContent =
-    `EBB confirmed — height: ${res.pen_height.toFixed(3)}  ` +
-    `lift: ${res.pen_lift_ebb ?? '—'}  ` +
+    `EBB confirmed — height: ${res.pen_height_mm.toFixed(1)}mm  ` +
+    `lift: ${res.pen_lift_mm?.toFixed(1) ?? '—'}mm  ` +
     `delay: ${res.pen_delay_ms}ms  ` +
     `pen: ${penState}`;
   el.style.display = 'block';
