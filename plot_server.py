@@ -36,7 +36,7 @@ from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from draw_engine import DrawEngine
@@ -407,8 +407,21 @@ async def status():
 # ─── Static files ─────────────────────────────────────────────────────────────
 
 _static_dir = Path(__file__).parent / "public"
+
+# Serve static files via explicit HTTP GET catch-all.
+# app.mount("/", StaticFiles(...)) would intercept WebSocket upgrade requests
+# because Mount captures all ASGI scopes, not just HTTP.
 if _static_dir.exists():
-    app.mount("/", StaticFiles(directory=str(_static_dir), html=True), name="static")
+    @app.get("/{full_path:path}")
+    async def serve_static(full_path: str):
+        target = (_static_dir / full_path).resolve()
+        # Prevent path traversal outside public/
+        if _static_dir.resolve() not in target.parents and target != _static_dir.resolve():
+            from fastapi import HTTPException
+            raise HTTPException(404)
+        if target.is_file():
+            return FileResponse(str(target))
+        return FileResponse(str(_static_dir / "index.html"))
 
 
 # ─── Entry point ──────────────────────────────────────────────────────────────
