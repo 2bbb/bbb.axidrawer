@@ -35,6 +35,7 @@ class Plotter:
         self.y = 0.0
         self.speed = DEFAULT_SPEED
         self.pen_is_down = False
+        self.motors_enabled = False
         self._cmd_queue = queue.Queue()
         self._worker_thread = None
         self._running = False
@@ -77,12 +78,8 @@ class Plotter:
             self._do_home()
         elif name == "pen":
             self._do_pen(cmd[1])
-        elif name == "pen_height":
-            self._do_pen_height(cmd[1])
-        elif name == "pen_lift":
-            self.ebb.set_pen_height(self.ebb.pen_height_mm, lift_mm=cmd[1])
-            logger.info("Pen lift: %.2fmm → calc delay: %dms",
-                        self.ebb.pen_lift_mm, self.ebb.calc_pen_delay())
+        elif name == "pen_positions":
+            self._do_pen_positions(cmd[1], cmd[2])
         elif name == "pen_delay_buffer":
             self.ebb.pen_delay_buffer_ms = max(0, int(cmd[1]))
             logger.info("Pen delay buffer: %dms → calc delay: %dms",
@@ -93,10 +90,12 @@ class Plotter:
         elif name == "motors":
             if cmd[1]:
                 self.ebb.enable_motors()
-                logger.info("Motors ON")
+                self.motors_enabled = True
+                logger.info("Motors ON  (motors_enabled → True)")
             else:
                 self.ebb.disable_motors()
-                logger.info("Motors OFF")
+                self.motors_enabled = False
+                logger.info("Motors OFF (motors_enabled → False)")
         elif name == "calibrate":
             self.ebb.reset_and_reconnect()
             self.ebb.enable_motors()
@@ -105,6 +104,11 @@ class Plotter:
                 self.x = 0
                 self.y = 0
             logger.info("Calibrated - position reset to (0,0)")
+        elif name == "set_origin":
+            with self._lock:
+                self.x = 0
+                self.y = 0
+            logger.info("Origin set to current position (0,0)")
 
     def _do_move(self, target_x, target_y, clear=3):
         target_x = max(0, min(A3_WIDTH_MM, target_x))
@@ -156,10 +160,10 @@ class Plotter:
             self.pen_is_down = False
             logger.info("Pen UP (delay=%dms)", self.ebb.calc_pen_delay())
 
-    def _do_pen_height(self, height_mm):
-        self.ebb.set_pen_height(height_mm)
-        logger.info("Pen height: %.2fmm → calc delay: %dms",
-                    self.ebb.pen_height_mm, self.ebb.calc_pen_delay())
+    def _do_pen_positions(self, pen_down_mm, pen_up_mm):
+        self.ebb.set_pen_positions(pen_down_mm, pen_up_mm)
+        logger.info("Pen positions: up=%.2fmm down=%.2fmm → calc delay: %dms",
+                    self.ebb.pen_up_mm, self.ebb.pen_down_mm, self.ebb.calc_pen_delay())
 
     def _do_home(self):
         with self._lock:
@@ -192,8 +196,8 @@ class Plotter:
     def enqueue_pen(self, state):
         self._cmd_queue.put(("pen", bool(state)))
 
-    def enqueue_pen_height(self, value):
-        self._cmd_queue.put(("pen_height", float(value)))
+    def enqueue_pen_positions(self, pen_down_mm, pen_up_mm):
+        self._cmd_queue.put(("pen_positions", float(pen_down_mm), float(pen_up_mm)))
 
     def enqueue_pen_delay_buffer(self, value):
         self._cmd_queue.put(("pen_delay_buffer", int(value)))
@@ -210,19 +214,22 @@ class Plotter:
     def enqueue_calibrate(self):
         self._cmd_queue.put(("calibrate",))
 
+    def enqueue_set_origin(self):
+        """Set current physical position as (0, 0) without moving or resetting EBB."""
+        self._cmd_queue.put(("set_origin",))
+
     def get_status(self):
         with self._lock:
             return {
                 "x": self.x,
                 "y": self.y,
                 "pen_down": self.pen_is_down,
+                "motors_enabled": self.motors_enabled,
                 "speed": self.speed,
-                "pen_height_mm": self.ebb.pen_height_mm,
-                "pen_lift_mm": self.ebb.pen_lift_mm,
+                "pen_up_mm": self.ebb.pen_up_mm,
+                "pen_down_mm": self.ebb.pen_down_mm,
                 "pen_travel_mm": self.ebb.PEN_TRAVEL_MM if hasattr(self.ebb, 'PEN_TRAVEL_MM') else 6.0,
                 "pen_delay_buffer_ms": self.ebb.pen_delay_buffer_ms,
                 "pen_delay_ms": self.ebb.calc_pen_delay(),
             }
 
-    def enqueue_pen_lift(self, value_mm):
-        self._cmd_queue.put(("pen_lift", float(value_mm)))

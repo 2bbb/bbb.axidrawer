@@ -28,10 +28,12 @@ class EBB:
 
         # Physical travel range — can be overridden after construction for calibration.
         self.PEN_TRAVEL_MM = PEN_TRAVEL_MM
-        # Pen-down height in mm (0 = lowest / most contact, PEN_TRAVEL_MM = highest).
-        self.pen_height_mm = PEN_TRAVEL_MM / 2
-        # How much the pen lifts above pen_height_mm when going up (mm).
-        self.pen_lift_mm = PEN_LIFT_MM_DEFAULT
+        # Pen positions in mm measured from the TOP of the travel range.
+        #   0mm = pen fully lifted (highest)
+        #   PEN_TRAVEL_MM = pen fully down (most contact)
+        # pen_up_mm < pen_down_mm always.
+        self.pen_up_mm   = 1.0   # pen-up position
+        self.pen_down_mm = 3.5   # pen-down position (drawing)
         # Extra buffer (ms) added on top of estimated servo travel time.
         self.pen_delay_buffer_ms = 50
 
@@ -70,19 +72,18 @@ class EBB:
         self.send("EM,0,0")
 
     def _mm_to_ebb(self, mm):
-        """Convert height-mm to EBB servo units.
-
-        On this machine higher EBB value = pen closer to paper (down).
-        So the mapping is inverted: 0mm (pen furthest from paper) → PEN_HEIGHT_MAX,
-        PEN_TRAVEL_MM (pen closest / most contact) → PEN_HEIGHT_MIN.
+        """Convert mm-from-top to EBB servo units.
+        Standard AxiDraw: higher EBB = longer pulse = pen physically HIGHER (more lifted).
+        0mm from top = pen fully up   → PEN_HEIGHT_MAX (highest EBB = pen up).
+        PEN_TRAVEL_MM from top = pen fully down → PEN_HEIGHT_MIN (lowest EBB = pen down).
         """
         fraction = max(0.0, min(1.0, mm / self.PEN_TRAVEL_MM))
         return int(PEN_HEIGHT_MAX - fraction * (PEN_HEIGHT_MAX - PEN_HEIGHT_MIN))
 
     def calc_pen_delay(self):
-        """Estimated servo travel time for pen lift + buffer."""
-        lift_fraction = self.pen_lift_mm / self.PEN_TRAVEL_MM
-        return max(10, int(lift_fraction * PEN_SERVO_FULL_MS) + self.pen_delay_buffer_ms)
+        """Estimated servo travel time (pen_down_mm - pen_up_mm) + buffer."""
+        lift_mm = max(0.1, self.pen_down_mm - self.pen_up_mm)
+        return max(10, int((lift_mm / self.PEN_TRAVEL_MM) * PEN_SERVO_FULL_MS) + self.pen_delay_buffer_ms)
 
     def pen_up(self):
         self.send(f"SP,1,{self.calc_pen_delay()}")
@@ -90,31 +91,28 @@ class EBB:
     def pen_down(self):
         self.send(f"SP,0,{self.calc_pen_delay()}")
 
-    def set_pen_height(self, height_mm, lift_mm=None):
-        """Set pen-down (SC,4) and pen-up (SC,5) positions.
+    def set_pen_positions(self, pen_down_mm: float, pen_up_mm: float):
+        """Set pen-down (SC,4) and pen-up (SC,5) servo positions.
 
-        height_mm: pen tip height when drawing, in mm.
-                   0mm = maximum contact (pen pressed into paper).
-                   PEN_TRAVEL_MM = pen barely touching or hovering.
-                   Typical range: 1–4mm depending on pen and pressure preference.
-        lift_mm:   how much to lift above height_mm for pen-up (default: self.pen_lift_mm).
-                   Pen-up position = height_mm + lift_mm (further from paper).
+        pen_up_mm:   distance from top of travel when pen is lifted (smaller = pen higher).
+        pen_down_mm: distance from top of travel when drawing (larger = pen lower / more contact).
+        Requires pen_down_mm > pen_up_mm.
 
-        Higher EBB value = pen closer to paper on this machine, so:
-          SC,4 (pen-down) = _mm_to_ebb(height_mm)          ← higher EBB
-          SC,5 (pen-up)   = _mm_to_ebb(height_mm + lift_mm) ← lower EBB (pen higher)
-        SC,5 < SC,4 always.
+        Example: pen_up=1.0mm, pen_down=3.5mm → 2.5mm of lift between strokes.
         """
-        height_mm = max(0.0, min(self.PEN_TRAVEL_MM, float(height_mm)))
-        if lift_mm is not None:
-            self.pen_lift_mm = max(0.1, float(lift_mm))
-        self.pen_height_mm = height_mm
-        down_ebb = self._mm_to_ebb(height_mm)
-        up_ebb   = max(PEN_HEIGHT_MIN, self._mm_to_ebb(height_mm + self.pen_lift_mm))
-        self.send(f"SC,4,{down_ebb}")
-        self.send(f"SC,5,{up_ebb}")
-        logger.debug("Pen height: %.2fmm down=%d  lift=%.2fmm up=%d  (SC,4 > SC,5: %s)",
-                     height_mm, down_ebb, self.pen_lift_mm, up_ebb, down_ebb > up_ebb)
+        pen_up_mm   = max(0.0, min(self.PEN_TRAVEL_MM, float(pen_up_mm)))
+        pen_down_mm = max(pen_up_mm + 0.1, min(self.PEN_TRAVEL_MM, float(pen_down_mm)))
+        self.pen_up_mm   = pen_up_mm
+        self.pen_down_mm = pen_down_mm
+        up_ebb   = self._mm_to_ebb(pen_up_mm)
+        down_ebb = self._mm_to_ebb(pen_down_mm)
+        # SP,0 → SC,5 (pen_down uses this) → must hold down_ebb (low value = pen down)
+        # SP,1 → SC,4 (pen_up uses this)  → must hold up_ebb   (high value = pen up)
+        self.send(f"SC,4,{up_ebb}")
+        self.send(f"SC,5,{down_ebb}")
+        logger.debug("Pen: up=%.1fmm (SC4=%d)  down=%.1fmm (SC5=%d)  lift=%.1fmm  delay=%dms",
+                     pen_up_mm, up_ebb, pen_down_mm, down_ebb,
+                     pen_down_mm - pen_up_mm, self.calc_pen_delay())
 
     def stepper_move(self, duration_ms, axis1_steps, axis2_steps):
         if duration_ms < 1:

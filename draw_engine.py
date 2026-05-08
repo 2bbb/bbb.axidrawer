@@ -328,6 +328,7 @@ class DrawEngine:
         # Final pen up
         await self._pen_up_raw()
         logger.info("Drawing complete (%d strokes total)", total)
+        return cur_x, cur_y
 
     async def _pen_up_raw(self):
         delay_ms = self.ebb.calc_pen_delay()

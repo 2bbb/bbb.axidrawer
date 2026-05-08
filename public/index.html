@@ -180,15 +180,15 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
 
     <!-- Pen height -->
     <div class="sec">Pen</div>
-    <div class="row" title="描画時のペン先高さ。0mm=最大接触、高いほど紙から遠い">
-      <label>Height</label>
-      <input type="range" id="sliderHeight" min="0" max="6" step="0.1" value="2.5">
-      <span class="calc" id="heightVal">2.5 mm</span>
+    <div class="row" title="ペンアップ時の位置（天辺からの距離）。小さいほど高く上がる">
+      <label>UP</label>
+      <input type="range" id="sliderPenUp" min="0" max="6" step="0.1" value="1.0">
+      <span class="calc" id="penUpVal">1.0 mm</span>
     </div>
-    <div class="row" title="ストローク間のペンアップ追加量。Height+Lift が pen-up 位置">
-      <label>Lift</label>
-      <input type="range" id="sliderLift" min="0.2" max="3.0" step="0.1" value="1.0">
-      <span class="calc" id="liftVal">1.0 mm</span>
+    <div class="row" title="ペンダウン時の位置（天辺からの距離）。大きいほど紙に近い">
+      <label>DOWN</label>
+      <input type="range" id="sliderPenDown" min="0" max="6" step="0.1" value="3.5">
+      <span class="calc" id="penDownVal">3.5 mm</span>
     </div>
     <div class="row">
       <label>Buffer</label>
@@ -201,9 +201,24 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
       <span id="penStatusText"></span>
     </div>
     <div style="display:flex;gap:5px;margin-bottom:5px">
-      <button class="btn-gray btn-small" style="flex:1" id="btnPenDown">↓ Pen Down</button>
       <button class="btn-gray btn-small" style="flex:1" id="btnPenUp">↑ Pen Up</button>
+      <button class="btn-gray btn-small" style="flex:1" id="btnPenDown">↓ Pen Down</button>
     </div>
+
+    <hr>
+
+    <!-- Position display -->
+    <div style="font-size:11px;color:#666;margin-bottom:5px;font-family:monospace">
+      Pos: <span id="posX">0.0</span>, <span id="posY">0.0</span> mm
+      <span id="posApprox" style="color:#555;display:none"> (approx)</span>
+    </div>
+
+    <!-- Calibrate / Home / Motors -->
+    <div style="display:flex;gap:5px;margin-bottom:5px">
+      <button class="btn-gray btn-small" style="flex:1" id="btnHome" title="ペンを上げて原点 (0,0) へ移動">⌂ Home</button>
+      <button class="btn-gray btn-small" style="flex:1" id="btnSetOrigin" title="現在位置を原点 (0,0) に設定">⊙ Set Origin</button>
+    </div>
+    <button class="btn-gray btn-full" id="btnMotors">⚙ Motors ON</button>
 
     <hr>
 
@@ -228,6 +243,7 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
     <div style="display:flex;gap:6px;margin-bottom:5px">
       <input type="checkbox" id="chkResume"> <label for="chkResume" style="color:#888;font-size:12px">Resume</label>
       <input type="checkbox" id="chkNoOpt"> <label for="chkNoOpt" style="color:#888;font-size:12px">No optimize</label>
+      <input type="checkbox" id="chkNoMerge"> <label for="chkNoMerge" style="color:#888;font-size:12px">No merge</label>
     </div>
     <button class="btn-blue btn-full" id="btnDraw">▶ Draw</button>
     <button class="btn-red  btn-full" id="btnStop" disabled>■ Stop</button>
@@ -263,8 +279,19 @@ function connectWS() {
     const msg = JSON.parse(data);
     switch (msg.type) {
       case 'log':    addLog(msg.src, msg.line); break;
-      case 'status': updateEbbStatus(msg.ebb_connected); break;
-      case 'draw':   updateDraw(msg); break;
+      case 'status':
+        updateEbbStatus(msg.ebb_connected);
+        if (msg.motors_enabled !== undefined) updateMotorsBtn(msg.motors_enabled);
+        if (msg.x !== undefined) updatePosDisplay(msg.x, msg.y);
+        break;
+      case 'draw':
+        updateDraw(msg);
+        if (msg.motors_enabled !== undefined) updateMotorsBtn(msg.motors_enabled);
+        // After draw/stop, position is approximate (lookahead error)
+        if (msg.x !== undefined) updatePosDisplay(msg.x, msg.y, !msg.active);
+        // Re-sync all state from server when drawing stops (motors state may drift)
+        if (!msg.active) syncStatus();
+        break;
     }
   };
   ws.onclose = () => setTimeout(connectWS, 2000);
@@ -379,8 +406,11 @@ function fmtTime(sec) {
 }
 
 function updateDraw({ active, current, total }) {
-  document.getElementById('btnDraw').disabled = !!active;
-  document.getElementById('btnStop').disabled = !active;
+  document.getElementById('btnDraw').disabled      = !!active;
+  document.getElementById('btnStop').disabled      = !active;
+  document.getElementById('btnHome').disabled      = !!active;
+  document.getElementById('btnSetOrigin').disabled = !!active;
+  document.getElementById('btnMotors').disabled    = !!active;
 
   if (active && _drawStartTime === null) {
     _drawStartTime   = Date.now();
@@ -455,30 +485,47 @@ document.getElementById('selPaper').addEventListener('change', function() {
   document.getElementById('rowCustom').style.display = this.value === '' ? 'flex' : 'none';
 });
 
-// ─── Pen height slider ────────────────────────────────────────────────────────
+// ─── Pen sliders ──────────────────────────────────────────────────────────────
 const PEN_TRAVEL_MM = 6.0;  // must match ebb.py PEN_TRAVEL_MM
 
+const MIN_PEN_GAP = 0.2;  // minimum gap between UP and DOWN positions (mm)
+
 function updateDelayCalc() {
-  const h    = parseFloat(document.getElementById('sliderHeight').value);
-  const lift = parseFloat(document.getElementById('sliderLift').value) || 1.0;
-  const buf  = parseInt(document.getElementById('inDelayBuf').value, 10) || 0;
+  const up   = parseFloat(document.getElementById('sliderPenUp').value)   || 1.0;
+  const down = parseFloat(document.getElementById('sliderPenDown').value) || 3.5;
+  const buf  = parseInt(document.getElementById('inDelayBuf').value, 10)  || 0;
+  const lift = Math.max(0.0, down - up);
   const ms   = Math.max(10, Math.floor((lift / PEN_TRAVEL_MM) * 400) + buf);
-  document.getElementById('heightVal').textContent = h.toFixed(1) + ' mm';
-  document.getElementById('liftVal').textContent   = lift.toFixed(1) + ' mm';
-  document.getElementById('delayCalc').textContent = `~${ms}ms`;
+  document.getElementById('penUpVal').textContent   = up.toFixed(1)   + ' mm';
+  document.getElementById('penDownVal').textContent = down.toFixed(1) + ' mm';
+  document.getElementById('delayCalc').textContent  = `~${ms}ms`;
 }
-document.getElementById('sliderHeight').addEventListener('input', updateDelayCalc);
-document.getElementById('sliderLift').addEventListener('input', updateDelayCalc);
+document.getElementById('sliderPenUp').addEventListener('input', () => {
+  // UP must stay at least MIN_PEN_GAP below DOWN
+  const slUp   = document.getElementById('sliderPenUp');
+  const slDown = document.getElementById('sliderPenDown');
+  if (parseFloat(slUp.value) >= parseFloat(slDown.value) - MIN_PEN_GAP)
+    slDown.value = (parseFloat(slUp.value) + MIN_PEN_GAP).toFixed(1);
+  updateDelayCalc();
+});
+document.getElementById('sliderPenDown').addEventListener('input', () => {
+  // DOWN must stay at least MIN_PEN_GAP above UP
+  const slUp   = document.getElementById('sliderPenUp');
+  const slDown = document.getElementById('sliderPenDown');
+  if (parseFloat(slDown.value) <= parseFloat(slUp.value) + MIN_PEN_GAP)
+    slUp.value = (parseFloat(slDown.value) - MIN_PEN_GAP).toFixed(1);
+  updateDelayCalc();
+});
 document.getElementById('inDelayBuf').addEventListener('input', updateDelayCalc);
 updateDelayCalc();
 
 document.getElementById('btnApplyPen').onclick = async () => {
-  const height       = parseFloat(document.getElementById('sliderHeight').value);
-  const lift         = parseFloat(document.getElementById('sliderLift').value);
+  const up           = parseFloat(document.getElementById('sliderPenUp').value);
+  const down         = parseFloat(document.getElementById('sliderPenDown').value);
   const delay_buffer = parseInt(document.getElementById('inDelayBuf').value, 10);
-  const res = await api('/api/pen', 'POST', { height, lift, delay_buffer });
+  const res = await api('/api/pen', 'POST', { up, down, delay_buffer });
   if (res && res.ok) showPenStatus(res);
-  addLog('sys', `Pen height: ${height.toFixed(1)}mm  lift: ${lift.toFixed(1)}mm  buffer: ${delay_buffer}ms`);
+  addLog('sys', `Pen up: ${up.toFixed(1)}mm  down: ${down.toFixed(1)}mm  buffer: ${delay_buffer}ms`);
 };
 
 document.getElementById('btnPenDown').onclick = async () => {
@@ -492,14 +539,39 @@ document.getElementById('btnPenUp').onclick = async () => {
   addLog('sys', 'Pen UP');
 };
 
+// ─── Motion/optimization params — auto-save with debounce ────────────────────
+let _paramsSaveTimer = null;
+function scheduleParamsSave() {
+  clearTimeout(_paramsSaveTimer);
+  _paramsSaveTimer = setTimeout(() => {
+    const body = {
+      speed:           parseFloat(document.getElementById('inSpeed').value)  || 80,
+      max_accel:       parseFloat(document.getElementById('inAccel').value)  || 500,
+      merge_threshold: parseFloat(document.getElementById('inMerge').value)  || 1.5,
+      no_optimize:     document.getElementById('chkNoOpt').checked,
+      no_merge:        document.getElementById('chkNoMerge').checked,
+      paper:           document.getElementById('selPaper').value || null,
+      margin:          parseFloat(document.getElementById('inMargin').value) || 0,
+    };
+    api('/api/params', 'POST', body);
+  }, 600);
+}
+
+['inSpeed','inAccel','inMerge','inMargin'].forEach(id =>
+  document.getElementById(id).addEventListener('input', scheduleParamsSave)
+);
+['chkNoOpt','chkNoMerge','selPaper'].forEach(id =>
+  document.getElementById(id).addEventListener('change', scheduleParamsSave)
+);
+
 function showPenStatus(res) {
   const el = document.getElementById('penStatus');
   const txt = document.getElementById('penStatusText');
-  if (res.pen_height_mm == null) return;
+  if (res.pen_up_mm == null) return;
   const penState = res.pen_down ? '▼ DOWN' : '▲ UP';
   txt.textContent =
-    `EBB confirmed — height: ${res.pen_height_mm.toFixed(1)}mm  ` +
-    `lift: ${res.pen_lift_mm?.toFixed(1) ?? '—'}mm  ` +
+    `EBB confirmed — up: ${res.pen_up_mm.toFixed(1)}mm  ` +
+    `down: ${res.pen_down_mm.toFixed(1)}mm  ` +
     `delay: ${res.pen_delay_ms}ms  ` +
     `pen: ${penState}`;
   el.style.display = 'block';
@@ -554,12 +626,56 @@ document.getElementById('btnMoveRB').onclick = async () => {
   addLog('sys', `Move → BR (${bboxData.max_x.toFixed(1)}, ${bboxData.max_y.toFixed(1)})`);
 };
 
+document.getElementById('btnSetOrigin').onclick = async () => {
+  await api('/api/calibrate', 'POST');
+  updatePosDisplay(0, 0);
+  addLog('sys', 'Origin set to current position (0, 0)');
+};
+
+document.getElementById('btnHome').onclick = async () => {
+  const res = await api('/api/home', 'POST');
+  addLog('sys', 'Moving to origin (0, 0)');
+  // Position will settle at (0,0) after move completes — optimistic update
+  setTimeout(() => { updatePosDisplay(0, 0); syncStatus(); }, 500);
+};
+
+document.getElementById('btnMotors').onclick = async () => {
+  const res = await api('/api/motors', 'POST');
+  if (res) updateMotorsBtn(res.motors_enabled);
+  addLog('sys', `Motors ${res?.motors_enabled ? 'ON' : 'OFF'}`);
+};
+
+function updatePosDisplay(x, y, approx = false) {
+  document.getElementById('posX').textContent = (x ?? 0).toFixed(1);
+  document.getElementById('posY').textContent = (y ?? 0).toFixed(1);
+  document.getElementById('posApprox').style.display = approx ? '' : 'none';
+}
+
+function updateMotorsBtn(enabled) {
+  const btn = document.getElementById('btnMotors');
+  // Show current state clearly, action on click
+  btn.textContent   = enabled ? '⚙ Motors: ON  → click to disable'
+                               : '⚙ Motors: OFF → click to enable';
+  btn.style.color       = enabled ? '#4fc3f7' : '#e57373';
+  btn.style.borderColor = enabled ? '#4fc3f7' : '#e57373';
+}
+
+// ─── Status sync ──────────────────────────────────────────────────────────────
+async function syncStatus() {
+  const s = await api('/api/status', 'GET');
+  if (!s) return;
+  if (s.motors_enabled !== undefined) updateMotorsBtn(s.motors_enabled);
+  if (s.x !== undefined) updatePosDisplay(s.x, s.y);
+  updateEbbStatus(s.ebb_connected);
+}
+
 // ─── Draw / Stop ──────────────────────────────────────────────────────────────
 document.getElementById('btnDraw').onclick = async () => {
   const opts = {
     ...getOpts(),
-    resume:     document.getElementById('chkResume').checked,
+    resume:      document.getElementById('chkResume').checked,
     no_optimize: document.getElementById('chkNoOpt').checked,
+    no_merge:    document.getElementById('chkNoMerge').checked,
   };
   const res = await api('/api/draw', 'POST', opts);
   if (res && res.ok) {
@@ -606,6 +722,8 @@ async function api(path, method, body) {
 // ─── Init ─────────────────────────────────────────────────────────────────────
 fetch('/api/status').then(r => r.json()).then(s => {
   updateEbbStatus(s.ebb_connected);
+  updateMotorsBtn(s.motors_enabled ?? true);
+  updatePosDisplay(s.x ?? 0, s.y ?? 0);
 
   // Restore UI params
   const p = s.ui_params || {};
@@ -618,18 +736,13 @@ fetch('/api/status').then(r => r.json()).then(s => {
   if (p.speed     != null) document.getElementById('inSpeed').value  = p.speed;
   if (p.max_accel != null) document.getElementById('inAccel').value  = p.max_accel;
   if (p.merge_threshold != null) document.getElementById('inMerge').value = p.merge_threshold;
-  if (p.no_optimize)  document.getElementById('chkNoOpt').checked = true;
+  if (p.no_optimize) document.getElementById('chkNoOpt').checked   = true;
+  if (p.no_merge)    document.getElementById('chkNoMerge').checked = true;
 
-  // Restore pen params
-  if (s.pen_height_mm != null) {
-    document.getElementById('sliderHeight').value = s.pen_height_mm;
-  }
-  if (s.pen_lift_mm != null) {
-    document.getElementById('sliderLift').value = s.pen_lift_mm;
-  }
-  if (s.pen_delay_buffer_ms != null) {
-    document.getElementById('inDelayBuf').value = s.pen_delay_buffer_ms;
-  }
+  // Restore pen params (from ui_params — survives mock mode / no EBB)
+  if (p.pen_up_mm   != null) document.getElementById('sliderPenUp').value   = p.pen_up_mm;
+  if (p.pen_down_mm != null) document.getElementById('sliderPenDown').value = p.pen_down_mm;
+  if (p.pen_delay_buffer_ms != null) document.getElementById('inDelayBuf').value = p.pen_delay_buffer_ms;
   updateDelayCalc();
 
   // Restore SVG state + preview

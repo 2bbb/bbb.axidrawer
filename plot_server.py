@@ -86,6 +86,10 @@ DEFAULT_UI_PARAMS = {
     'merge_threshold': DEFAULT_MERGE_THRESHOLD_MM,
     'no_optimize': False,
     'no_merge': False,
+    # Pen positions (mm from top of travel; 0=pen fully lifted, PEN_TRAVEL_MM=fully down)
+    'pen_up_mm': 1.0,
+    'pen_down_mm': 3.5,
+    'pen_delay_buffer_ms': 50,
 }
 
 
@@ -143,10 +147,17 @@ async def lifespan(app: FastAPI):
     try:
         state.ebb.connect()
         state.ebb.enable_motors()
+        # Apply saved (or default) pen config to EBB before first SP command
+        p = state.ui_params
+        state.ebb.pen_delay_buffer_ms = int(p['pen_delay_buffer_ms'])
+        state.ebb.set_pen_positions(p['pen_down_mm'], p['pen_up_mm'])
         state.ebb.pen_up()
         state.plotter = Plotter(state.ebb)
+        state.plotter.motors_enabled = True  # enable_motors() was called above
         state.plotter.start()
-        state.engine = DrawEngine(state.ebb, DEFAULT_MAX_ACCEL)
+        # Apply saved speed to plotter
+        state.plotter.enqueue_speed(p['speed'])
+        state.engine = DrawEngine(state.ebb, p['max_accel'])
         state.ebb_connected = True
         logger.info("EBB connected on %s", port)
     except Exception as e:
@@ -264,10 +275,20 @@ class MoveRequest(BaseModel):
 
 
 class PenRequest(BaseModel):
-    height: Optional[float] = None   # pen-down height in mm
-    lift: Optional[float] = None     # pen lift above height in mm
+    up: Optional[float] = None        # pen-up position from top of travel (mm)
+    down: Optional[float] = None      # pen-down position from top of travel (mm)
     delay_buffer: Optional[int] = None
     state: Optional[int] = None
+
+
+class ParamsRequest(BaseModel):
+    speed: Optional[float] = None
+    max_accel: Optional[float] = None
+    merge_threshold: Optional[float] = None
+    no_optimize: Optional[bool] = None
+    no_merge: Optional[bool] = None
+    paper: Optional[str] = None
+    margin: Optional[float] = None
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -394,14 +415,23 @@ async def draw(opts: DrawOptions):
                                  'current': current, 'total': total})
 
             if state.engine and state.ebb_connected:
-                await state.engine.draw_with_pos(
+                start_x = state.plotter.x if state.plotter else 0.0
+                start_y = state.plotter.y if state.plotter else 0.0
+                final_x, final_y = await state.engine.draw_with_pos(
                     optimized,
                     v_max=opts.speed,
                     on_progress=on_progress,
                     cancel_event=state.cancel_event,
                     start_from=start_from,
                     save_progress_path=state.svg_path,
+                    pos_x=start_x,
+                    pos_y=start_y,
                 )
+                # Sync plotter's position tracker to where draw engine left off
+                if state.plotter:
+                    with state.plotter._lock:
+                        state.plotter.x = final_x
+                        state.plotter.y = final_y
             else:
                 # Mock mode: simulate timing
                 for i in range(start_from, len(optimized)):
@@ -417,7 +447,14 @@ async def draw(opts: DrawOptions):
             await broadcast({'type': 'log', 'src': 'draw', 'line': f'Error: {e}'})
         finally:
             state.draw_active = False
-            await broadcast({'type': 'draw', 'active': False})
+            motors_on = state.plotter.motors_enabled if state.plotter else True
+            px = state.plotter.x if state.plotter else 0.0
+            py = state.plotter.y if state.plotter else 0.0
+            logger.info("Draw task ended: motors_enabled=%s x=%.1f y=%.1f",
+                        motors_on, px, py)
+            await broadcast({'type': 'draw', 'active': False,
+                             'motors_enabled': motors_on,
+                             'x': px, 'y': py})
 
     state.draw_task = asyncio.create_task(_run())
 
@@ -429,6 +466,36 @@ async def draw_stop():
     state.cancel_event.set()
     if state.ebb_connected and state.ebb:
         state.ebb.pen_up()
+    return {'ok': True}
+
+
+@app.post("/api/motors")
+async def motors():
+    """Toggle motors on/off and return new state."""
+    if not state.plotter:
+        return {'ok': True, 'motors_enabled': False}
+    new_state = not state.plotter.motors_enabled
+    state.plotter.enqueue_motors(new_state)
+    # motors_enabled is updated by the worker thread when command is processed.
+    # Return the *requested* state so the UI can optimistically update.
+    return {'ok': True, 'motors_enabled': new_state}
+
+
+@app.post("/api/home")
+async def home():
+    """Pen up and move to origin (0, 0)."""
+    if state.plotter:
+        state.plotter.enqueue_pen(False)
+        state.plotter.enqueue_home()
+    motors_on = state.plotter.motors_enabled if state.plotter else True
+    return {'ok': True, 'motors_enabled': motors_on}
+
+
+@app.post("/api/calibrate")
+async def calibrate():
+    """Set current pen position as origin (0, 0) without moving."""
+    if state.plotter:
+        state.plotter.enqueue_set_origin()
     return {'ok': True}
 
 
@@ -444,25 +511,46 @@ async def move(req: MoveRequest):
 async def pen(req: PenRequest):
     if not state.plotter:
         return {'ok': True}
-    if req.lift is not None:
-        state.plotter.enqueue_pen_lift(req.lift)
-    if req.height is not None:
-        state.plotter.enqueue_pen_height(req.height)
+    if req.up is not None or req.down is not None:
+        # Read current values, then apply whichever changed
+        cur = state.plotter.get_status()
+        new_up   = req.up   if req.up   is not None else cur['pen_up_mm']
+        new_down = req.down if req.down is not None else cur['pen_down_mm']
+        state.plotter.enqueue_pen_positions(new_down, new_up)
+        state.ui_params['pen_up_mm']   = new_up
+        state.ui_params['pen_down_mm'] = new_down
+        state.save_params()
     if req.delay_buffer is not None:
         state.plotter.enqueue_pen_delay_buffer(req.delay_buffer)
+        state.ui_params['pen_delay_buffer_ms'] = req.delay_buffer
+        state.save_params()
     if req.state is not None:
         state.plotter.enqueue_pen(bool(req.state))
     # Return current pen config so the UI can show confirmed values
     s = state.plotter.get_status()
     return {
         'ok': True,
-        'pen_height_mm': s['pen_height_mm'],
-        'pen_lift_mm': s['pen_lift_mm'],
+        'pen_up_mm': s['pen_up_mm'],
+        'pen_down_mm': s['pen_down_mm'],
         'pen_travel_mm': s['pen_travel_mm'],
         'pen_delay_buffer_ms': s['pen_delay_buffer_ms'],
         'pen_delay_ms': s['pen_delay_ms'],
         'pen_down': s['pen_down'],
     }
+
+
+@app.post("/api/params")
+async def params(req: ParamsRequest):
+    """Persist motion/optimization params immediately; apply to plotter/engine where relevant."""
+    changed = req.model_dump(exclude_none=True)
+    state.ui_params.update(changed)
+    state.save_params()
+    # Apply live to plotter / engine
+    if req.speed is not None and state.plotter:
+        state.plotter.enqueue_speed(req.speed)
+    if req.max_accel is not None and state.engine:
+        state.engine.max_accel = req.max_accel
+    return {'ok': True}
 
 
 @app.get("/api/status")
