@@ -22,10 +22,10 @@ header h1 { font-size: 14px; color: #eee; margin-right: auto; letter-spacing: 1p
 
 /* Preview */
 #previewWrap {
-  position: relative; flex-shrink: 0;
+  position: relative;
   background: #0d0d0d; border-bottom: 1px solid #2a2a2a;
   display: flex; align-items: center; justify-content: center;
-  height: 260px; overflow: hidden;
+  flex: 1; min-height: 200px; overflow: hidden;
 }
 #previewCanvas { display: block; }
 #previewEmpty  { color: #2a2a2a; font-size: 12px; pointer-events: none; }
@@ -99,8 +99,8 @@ button:hover:not(:disabled) { opacity: .85; }
 
 /* Log */
 #log {
-  flex: 1; padding: 8px 10px; overflow-y: auto; font-size: 11px;
-  line-height: 1.6; color: #888; background: #111;
+  flex-shrink: 0; height: 100px; padding: 6px 10px; overflow-y: auto; font-size: 11px;
+  line-height: 1.5; color: #888; background: #111; border-top: 1px solid #1e1e1e;
 }
 #log .line { white-space: pre-wrap; word-break: break-all; }
 #log .line.sys    { color: #555; }
