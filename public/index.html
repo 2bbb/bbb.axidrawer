@@ -5,116 +5,160 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AxiDrawer</title>
 <style>
+/* ── FIL Design System tokens ─────────────────────────────────────────── */
+:root {
+  --canvas:       #000;
+  --control:      #111;
+  --control-h:    #1a1a1a;
+  --border:       #333;
+  --border-faint: #222;
+  --text:         #fff;
+  --text-muted:   rgba(255,255,255,0.6);
+  --text-faint:   rgba(255,255,255,0.3);
+}
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body { font: 13px/1.5 "SF Mono", "Fira Code", monospace; background: #111; color: #ccc; height: 100vh; display: flex; flex-direction: column; }
+body {
+  font: 13px/1.5 "SF Mono", "Fira Code", monospace;
+  background: var(--canvas); color: var(--text-muted);
+  height: 100vh; display: flex; flex-direction: column;
+}
 
 header {
   display: flex; align-items: center; gap: 10px;
-  padding: 8px 14px; background: #1a1a1a; border-bottom: 1px solid #2a2a2a;
+  padding: 8px 14px; background: var(--canvas); border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
-header h1 { font-size: 14px; color: #eee; margin-right: auto; letter-spacing: 1px; }
+header h1 {
+  font-size: 12px; color: var(--text); margin-right: auto;
+  letter-spacing: 0.12em; font-weight: 400; text-transform: uppercase;
+}
 
 .main { display: flex; flex: 1; overflow: hidden; }
 .panel { padding: 12px; overflow-y: auto; }
-.left  { width: 300px; min-width: 260px; border-right: 1px solid #2a2a2a; flex-shrink: 0; }
+.left  { width: 300px; min-width: 260px; border-right: 1px solid var(--border); flex-shrink: 0; }
 .right { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 
 /* Preview */
 #previewWrap {
   position: relative;
-  background: #0d0d0d; border-bottom: 1px solid #2a2a2a;
+  background: var(--canvas); border-bottom: 1px solid var(--border);
   display: flex; align-items: center; justify-content: center;
   flex: 1; min-height: 200px; overflow: hidden;
 }
 #previewCanvas { display: block; }
-#previewEmpty  { color: #2a2a2a; font-size: 12px; pointer-events: none; }
+#previewEmpty  { color: var(--border); font-size: 12px; pointer-events: none; letter-spacing: 0.05em; }
 
 /* Drop zone */
 #dropzone {
-  border: 2px dashed #333; border-radius: 6px; padding: 20px 12px;
-  text-align: center; cursor: pointer; transition: border-color .2s;
-  color: #666; margin-bottom: 10px;
+  border: 1px dashed var(--border); padding: 20px 12px;
+  text-align: center; cursor: pointer;
+  transition: border-color .2s, color .2s;
+  color: var(--text-faint); margin-bottom: 10px;
 }
-#dropzone.hover { border-color: #2196F3; color: #2196F3; }
-#dropzone.loaded { border-color: #4CAF50; color: #4CAF50; }
+#dropzone:hover      { border-color: var(--text-muted); color: var(--text-muted); }
+#dropzone.hover      { border-color: var(--text);       color: var(--text); }
+#dropzone.loaded     { border-color: var(--text-muted); color: var(--text-muted); }
 #fileInput { display: none; }
 
 /* Section headings */
-.sec { font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #555; margin: 12px 0 6px; }
+.sec {
+  font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--text-faint); margin: 12px 0 6px;
+}
 
 /* Form rows */
 .row { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
-.row label { width: 80px; color: #888; flex-shrink: 0; font-size: 12px; }
+.row label { width: 80px; color: var(--text-faint); flex-shrink: 0; font-size: 12px; }
 .row input, .row select {
-  flex: 1; background: #1e1e1e; border: 1px solid #333; color: #ccc;
-  padding: 3px 6px; border-radius: 3px; font: inherit;
+  flex: 1; background: var(--control); border: 1px solid var(--border);
+  color: var(--text-muted); padding: 3px 6px; border-radius: 0; font: inherit;
+  transition: border-color .15s;
 }
-.row input[type=range] { padding: 0; }
-.row .unit { color: #555; font-size: 11px; flex-shrink: 0; }
-.row .calc { color: #aaa; font-size: 11px; flex-shrink: 0; min-width: 55px; text-align: right; }
+.row input:focus, .row select:focus { outline: none; border-color: var(--text-muted); }
+.row input[type=range] { padding: 0; accent-color: var(--text); }
+.row .unit { color: var(--text-faint); font-size: 11px; flex-shrink: 0; }
+.row .calc {
+  color: var(--text-muted); font-size: 11px; flex-shrink: 0;
+  min-width: 55px; text-align: right; font-variant-numeric: tabular-nums;
+}
 
-/* Buttons */
+/* ── Buttons — FIL unified style ─────────────────────────────────────── */
 button {
-  padding: 5px 10px; border: none; border-radius: 3px; cursor: pointer;
-  font: inherit; font-size: 12px; transition: opacity .15s;
+  padding: 5px 10px;
+  background: var(--control);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  border-radius: 0;
+  cursor: pointer;
+  font: inherit; font-size: 12px;
+  transition: border-color .15s, background .15s, color .15s, transform .12s;
 }
-button:disabled { opacity: .35; cursor: default; }
-button:hover:not(:disabled) { opacity: .85; }
-.btn-blue   { background: #1565C0; color: #fff; }
-.btn-green  { background: #2E7D32; color: #fff; }
-.btn-red    { background: #B71C1C; color: #fff; }
-.btn-gray   { background: #333;    color: #ccc; }
+button:hover:not(:disabled) {
+  border-color: var(--text);
+  background: var(--control-h);
+  color: var(--text);
+  transform: translateY(-1px);
+}
+button:active:not(:disabled) { background: var(--border); transform: none; }
+button:disabled { opacity: .3; cursor: default; }
 .btn-small  { padding: 3px 8px; font-size: 11px; }
 .btn-full   { width: 100%; margin-bottom: 5px; }
 
-/* Python status dot */
-.dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-.dot.stopped  { background: #555; }
-.dot.starting { background: #FF9800; }
-.dot.running  { background: #4CAF50; }
-.dot.error    { background: #f44336; }
+/* Primary action (Draw) — brighter at rest to signal hierarchy */
+.btn-blue  { border-color: rgba(255,255,255,0.45); color: var(--text); }
+/* Neutral / secondary — same as default */
+.btn-red   { }
+.btn-gray  { }
+
+/* Status dot */
+.dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.dot.stopped  { background: #444; }
+.dot.starting { background: rgba(255,255,255,0.4); }
+.dot.running  { background: var(--text); }
+.dot.error    { background: rgba(255,255,255,0.5); }
 
 /* BBox result */
 #bboxResult {
-  background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 4px;
+  background: var(--canvas); border: 1px solid var(--border);
   padding: 8px; margin: 6px 0; font-size: 11px; display: none;
 }
-#bboxResult .coord { color: #aaa; }
-#bboxResult .dim   { color: #4fc3f7; font-size: 13px; }
+#bboxResult .coord { color: var(--text-faint); font-variant-numeric: tabular-nums; }
+#bboxResult .dim   { color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
 .bbox-btns { display: flex; gap: 5px; margin-top: 6px; }
 .bbox-btns button { flex: 1; }
 #bboxWarnings {
-  margin-top: 6px; padding: 5px 7px; background: #1c1600; border: 1px solid #4a3800;
-  border-radius: 3px; color: #FFB300; font-size: 11px; display: none;
+  margin-top: 6px; padding: 5px 7px;
+  background: var(--canvas); border: 1px solid #444;
+  color: rgba(255,255,255,0.45); font-size: 11px; display: none;
 }
-#bboxWarnings .warn-title { font-weight: bold; margin-bottom: 2px; }
-#bboxWarnings .warn-item  { color: #e0a800; }
+#bboxWarnings .warn-title { font-weight: 500; margin-bottom: 2px; color: var(--text-muted); }
+#bboxWarnings .warn-item  { color: var(--text-faint); }
 
-/* Progress strip (below preview) */
+/* Progress strip */
 #progressStrip {
   flex-shrink: 0; padding: 6px 12px;
-  background: #141414; border-top: 1px solid #222; border-bottom: 1px solid #222;
+  background: var(--canvas); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
 }
-#progressBar  { height: 5px; background: #252525; border-radius: 3px; overflow: hidden; margin-bottom: 4px; }
-#progressFill { height: 100%; background: #1565C0; width: 0%; transition: width .25s linear; }
-#progressMeta { display: flex; justify-content: space-between; font-size: 11px; color: #555; }
-#progressLabel { color: #666; }
-#progressEta   { color: #666; }
+#progressBar  { height: 2px; background: var(--border-faint); overflow: hidden; margin-bottom: 4px; }
+#progressFill { height: 100%; background: var(--text); width: 0%; transition: width .25s linear; }
+#progressMeta { display: flex; justify-content: space-between; font-size: 11px; }
+#progressLabel { color: var(--text-faint); font-variant-numeric: tabular-nums; }
+#progressEta   { color: var(--text-faint); font-variant-numeric: tabular-nums; }
 
 /* Log */
 #log {
   flex-shrink: 0; height: 100px; padding: 6px 10px; overflow-y: auto; font-size: 11px;
-  line-height: 1.5; color: #888; background: #111; border-top: 1px solid #1e1e1e;
+  line-height: 1.5; background: var(--canvas); border-top: 1px solid var(--border);
 }
 #log .line { white-space: pre-wrap; word-break: break-all; }
-#log .line.sys    { color: #555; }
-#log .line.python { color: #888; }
-#log .line.draw   { color: #4fc3f7; }
-#log .line.err    { color: #ef9a9a; }
+#log .line.sys    { color: var(--text-faint); }
+#log .line.python { color: rgba(255,255,255,0.35); }
+#log .line.draw   { color: var(--text-muted); }
+#log .line.err    { color: rgba(255,255,255,0.65); font-weight: 500; }
 
 /* Divider */
-hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
+hr { border: none; border-top: 1px solid var(--border-faint); margin: 10px 0; }
 </style>
 </head>
 <body>
@@ -122,7 +166,7 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
 <header>
   <h1>AxiDrawer</h1>
   <div class="dot stopped" id="ebbDot"></div>
-  <span id="ebbLabel" style="color:#555;font-size:11px">disconnected</span>
+  <span id="ebbLabel" style="color:rgba(255,255,255,0.3);font-size:11px;letter-spacing:0.05em">disconnected</span>
 </header>
 
 <div class="main">
@@ -197,7 +241,7 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
       <span class="calc" id="delayCalc">~17ms</span>
     </div>
     <button class="btn-gray btn-full" id="btnApplyPen">Apply pen config</button>
-    <div id="penStatus" style="display:none;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:4px;padding:6px 8px;margin-bottom:5px;font-size:11px;color:#888">
+    <div id="penStatus" style="display:none;background:#000;border:1px solid #333;padding:6px 8px;margin-bottom:5px;font-size:11px;color:rgba(255,255,255,0.5)">
       <span id="penStatusText"></span>
     </div>
     <div style="display:flex;gap:5px;margin-bottom:5px">
@@ -208,9 +252,10 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
     <hr>
 
     <!-- Position display -->
-    <div style="font-size:11px;color:#666;margin-bottom:5px;font-family:monospace">
-      Pos: <span id="posX">0.0</span>, <span id="posY">0.0</span> mm
-      <span id="posApprox" style="color:#555;display:none"> (approx)</span>
+    <div style="font-size:11px;color:rgba(255,255,255,0.3);margin-bottom:5px;font-variant-numeric:tabular-nums">
+      Pos: <span id="posX" style="color:rgba(255,255,255,0.6)">0.0</span>,
+           <span id="posY" style="color:rgba(255,255,255,0.6)">0.0</span> mm
+      <span id="posApprox" style="color:rgba(255,255,255,0.25);display:none"> (approx)</span>
     </div>
 
     <!-- Calibrate / Home / Motors -->
@@ -325,12 +370,9 @@ function renderPreview() {
   const px = (x) => ox + x * scale;
   const py = (y) => oy + y * scale;
 
-  // Paper shadow
-  ctx.shadowColor = 'rgba(0,0,0,0.5)';
-  ctx.shadowBlur  = 8;
-  ctx.fillStyle   = '#1c1c1c';
+  // Paper
+  ctx.fillStyle   = '#0d0d0d';
   ctx.fillRect(ox, oy, paper.w * scale, paper.h * scale);
-  ctx.shadowBlur  = 0;
 
   // Paper border
   ctx.strokeStyle = '#333';
@@ -338,7 +380,7 @@ function renderPreview() {
   ctx.strokeRect(ox + 0.5, oy + 0.5, paper.w * scale, paper.h * scale);
 
   // Strokes
-  ctx.strokeStyle = '#4fc3f7';
+  ctx.strokeStyle = 'rgba(255,255,255,0.8)';
   ctx.lineWidth   = Math.max(0.4, scale * 0.25);
   ctx.lineJoin    = 'round';
   ctx.lineCap     = 'round';
@@ -353,15 +395,15 @@ function renderPreview() {
   // BBox overlay
   if (bboxData) {
     const { min_x, min_y, width, height } = bboxData;
-    ctx.strokeStyle = '#FF6F00';
-    ctx.lineWidth   = 1.5;
-    ctx.setLineDash([5, 3]);
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth   = 1;
+    ctx.setLineDash([4, 3]);
     ctx.strokeRect(px(min_x), py(min_y), width * scale, height * scale);
     ctx.setLineDash([]);
     // Corner dots
-    ctx.fillStyle = '#FF6F00';
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
     for (const [cx2, cy2] of [[min_x, min_y], [min_x+width, min_y+height]]) {
-      ctx.beginPath(); ctx.arc(px(cx2), py(cy2), 3, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(px(cx2), py(cy2), 2.5, 0, Math.PI*2); ctx.fill();
     }
   }
 
@@ -653,11 +695,10 @@ function updatePosDisplay(x, y, approx = false) {
 
 function updateMotorsBtn(enabled) {
   const btn = document.getElementById('btnMotors');
-  // Show current state clearly, action on click
-  btn.textContent   = enabled ? '⚙ Motors: ON  → click to disable'
-                               : '⚙ Motors: OFF → click to enable';
-  btn.style.color       = enabled ? '#4fc3f7' : '#e57373';
-  btn.style.borderColor = enabled ? '#4fc3f7' : '#e57373';
+  btn.textContent       = enabled ? '⚙ Motors: ON  → click to disable'
+                                  : '⚙ Motors: OFF → click to enable';
+  btn.style.color       = enabled ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.35)';
+  btn.style.borderColor = enabled ? 'rgba(255,255,255,0.5)' : '#444';
 }
 
 // ─── Status sync ──────────────────────────────────────────────────────────────
