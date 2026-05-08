@@ -8,6 +8,10 @@ logger = logging.getLogger(__name__)
 STEPS_PER_MM = 80
 PEN_HEIGHT_MIN = 7500
 PEN_HEIGHT_MAX = 28000
+# Fixed servo units lifted above pen-down when going to pen-up.
+# SC,5 is always set to SC,4 + PEN_LIFT_EBB, guaranteeing pen-up > pen-down.
+# 4000 units ≈ 78ms of servo travel (4000/20500 × 400ms).
+PEN_LIFT_EBB   = 4000
 # Time (ms) for servo to travel the full 0→1 range (empirical constant).
 PEN_SERVO_FULL_MS = 400
 
@@ -20,8 +24,10 @@ class EBB:
         self._serial = None
         self._lock = threading.Lock()
 
-        # Pen-down servo position (0.0–1.0); pen-up is fixed at 1.0.
+        # Pen-down servo position (0.0–1.0).
         self.pen_down_pos = 0.5
+        # Lift delta in EBB servo units (SC,5 = SC,4 + pen_lift_ebb).
+        self.pen_lift_ebb = PEN_LIFT_EBB
         # Extra buffer (ms) added on top of estimated servo travel time.
         self.pen_delay_buffer_ms = 50
 
@@ -60,9 +66,12 @@ class EBB:
         self.send("EM,0,0")
 
     def calc_pen_delay(self):
-        """Estimated pen delay: travel from pen_down_pos to 1.0 (up) + buffer."""
-        travel = 1.0 - self.pen_down_pos
-        return max(10, int(travel * PEN_SERVO_FULL_MS) + self.pen_delay_buffer_ms)
+        """Estimated servo travel time for pen lift + buffer.
+        Travel distance is always pen_lift_ebb units (constant regardless of height).
+        """
+        full_range = PEN_HEIGHT_MAX - PEN_HEIGHT_MIN
+        lift_fraction = self.pen_lift_ebb / full_range
+        return max(10, int(lift_fraction * PEN_SERVO_FULL_MS) + self.pen_delay_buffer_ms)
 
     def pen_up(self):
         self.send(f"SP,1,{self.calc_pen_delay()}")
@@ -71,11 +80,18 @@ class EBB:
         self.send(f"SP,0,{self.calc_pen_delay()}")
 
     def set_pen_height(self, value):
-        """Set pen-down servo position (SC,4). value: 0.0–1.0."""
+        """Set pen-down (SC,4) and pen-up (SC,5) servo positions.
+
+        SC,5 is always SC,4 + pen_lift_ebb, so pen-up is always above pen-down
+        regardless of the height value. value: 0.0–1.0.
+        """
         value = max(0.0, min(1.0, value))
         self.pen_down_pos = value
-        ebb_val = int(PEN_HEIGHT_MIN + value * (PEN_HEIGHT_MAX - PEN_HEIGHT_MIN))
-        self.send(f"SC,4,{ebb_val}")
+        down_ebb = int(PEN_HEIGHT_MIN + value * (PEN_HEIGHT_MAX - PEN_HEIGHT_MIN))
+        up_ebb   = min(PEN_HEIGHT_MAX, down_ebb + self.pen_lift_ebb)
+        self.send(f"SC,4,{down_ebb}")
+        self.send(f"SC,5,{up_ebb}")
+        logger.debug("Pen height: down=%d up=%d lift=%d", down_ebb, up_ebb, up_ebb - down_ebb)
 
     def stepper_move(self, duration_ms, axis1_steps, axis2_steps):
         if duration_ms < 1:

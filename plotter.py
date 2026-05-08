@@ -83,6 +83,12 @@ class Plotter:
             self.ebb.pen_delay_buffer_ms = max(0, int(cmd[1]))
             logger.info("Pen delay buffer: %dms → calc delay: %dms",
                         self.ebb.pen_delay_buffer_ms, self.ebb.calc_pen_delay())
+        elif name == "pen_lift":
+            self.ebb.pen_lift_ebb = max(500, min(10000, int(cmd[1])))
+            # Re-apply height so SC,5 is updated immediately
+            self.ebb.set_pen_height(self.ebb.pen_down_pos)
+            logger.info("Pen lift: %d EBB units → calc delay: %dms",
+                        self.ebb.pen_lift_ebb, self.ebb.calc_pen_delay())
         elif name == "speed":
             self.speed = max(1.0, min(380.0, cmd[1]))
             logger.info("Speed set: %.1f mm/s", self.speed)
@@ -214,6 +220,10 @@ class Plotter:
                 "pen_down": self.pen_is_down,
                 "speed": self.speed,
                 "pen_height": self.ebb.pen_down_pos,
+                "pen_lift_ebb": self.ebb.pen_lift_ebb,
                 "pen_delay_buffer_ms": self.ebb.pen_delay_buffer_ms,
                 "pen_delay_ms": self.ebb.calc_pen_delay(),
             }
+
+    def enqueue_pen_lift(self, value):
+        self._cmd_queue.put(("pen_lift", int(value)))

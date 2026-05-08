@@ -225,6 +225,7 @@ class MoveRequest(BaseModel):
 
 class PenRequest(BaseModel):
     height: Optional[float] = None
+    lift: Optional[int] = None       # pen lift in EBB servo units (SC,5 - SC,4)
     delay_buffer: Optional[int] = None
     state: Optional[int] = None
 
@@ -382,6 +383,8 @@ async def move(req: MoveRequest):
 async def pen(req: PenRequest):
     if not state.plotter:
         return {'ok': True}
+    if req.lift is not None:
+        state.plotter.enqueue_pen_lift(req.lift)
     if req.height is not None:
         state.plotter.enqueue_pen_height(req.height)
     if req.delay_buffer is not None:
@@ -393,6 +396,7 @@ async def pen(req: PenRequest):
     return {
         'ok': True,
         'pen_height': s['pen_height'],
+        'pen_lift_ebb': s['pen_lift_ebb'],
         'pen_delay_buffer_ms': s['pen_delay_buffer_ms'],
         'pen_delay_ms': s['pen_delay_ms'],
         'pen_down': s['pen_down'],
