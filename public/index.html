@@ -18,7 +18,17 @@ header h1 { font-size: 14px; color: #eee; margin-right: auto; letter-spacing: 1p
 .main { display: flex; flex: 1; overflow: hidden; }
 .panel { padding: 12px; overflow-y: auto; }
 .left  { width: 300px; min-width: 260px; border-right: 1px solid #2a2a2a; flex-shrink: 0; }
-.right { flex: 1; display: flex; flex-direction: column; }
+.right { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+/* Preview */
+#previewWrap {
+  position: relative; flex-shrink: 0;
+  background: #0d0d0d; border-bottom: 1px solid #2a2a2a;
+  display: flex; align-items: center; justify-content: center;
+  height: 260px; overflow: hidden;
+}
+#previewCanvas { display: block; }
+#previewEmpty  { color: #2a2a2a; font-size: 12px; pointer-events: none; }
 
 /* Drop zone */
 #dropzone {
@@ -209,8 +219,12 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
     <button class="btn-red  btn-full" id="btnStop" disabled>■ Stop</button>
   </div>
 
-  <!-- ── Right panel (log) ── -->
+  <!-- ── Right panel ── -->
   <div class="right">
+    <div id="previewWrap">
+      <canvas id="previewCanvas"></canvas>
+      <div id="previewEmpty">Preview appears after loading a file</div>
+    </div>
     <div id="log"></div>
     <div id="progressWrap">
       <div id="progressBar"><div id="progressFill"></div></div>
@@ -221,7 +235,8 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
 
 <script>
 // ─── State ────────────────────────────────────────────────────────────────────
-let bboxData = null;
+let bboxData    = null;
+let previewData = null; // { paper, strokes, strokeCount }
 
 // ─── WebSocket ────────────────────────────────────────────────────────────────
 let ws;
@@ -238,6 +253,86 @@ function connectWS() {
   ws.onclose = () => setTimeout(connectWS, 2000);
 }
 connectWS();
+
+// ─── Preview canvas ──────────────────────────────────────────────────────────
+const previewCanvas = document.getElementById('previewCanvas');
+const previewCtx    = previewCanvas.getContext('2d');
+const previewWrap   = document.getElementById('previewWrap');
+
+function renderPreview() {
+  const wrap = previewWrap.getBoundingClientRect();
+  const W = wrap.width, H = wrap.height;
+  previewCanvas.width  = W * devicePixelRatio;
+  previewCanvas.height = H * devicePixelRatio;
+  previewCanvas.style.width  = W + 'px';
+  previewCanvas.style.height = H + 'px';
+  const ctx = previewCtx;
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+  ctx.clearRect(0, 0, W, H);
+
+  if (!previewData) return;
+  const { paper, strokes } = previewData;
+
+  const PAD = 16;
+  const scale = Math.min((W - PAD*2) / paper.w, (H - PAD*2) / paper.h);
+  const ox = (W - paper.w * scale) / 2;
+  const oy = (H - paper.h * scale) / 2;
+
+  const px = (x) => ox + x * scale;
+  const py = (y) => oy + y * scale;
+
+  // Paper shadow
+  ctx.shadowColor = 'rgba(0,0,0,0.5)';
+  ctx.shadowBlur  = 8;
+  ctx.fillStyle   = '#1c1c1c';
+  ctx.fillRect(ox, oy, paper.w * scale, paper.h * scale);
+  ctx.shadowBlur  = 0;
+
+  // Paper border
+  ctx.strokeStyle = '#333';
+  ctx.lineWidth   = 1;
+  ctx.strokeRect(ox + 0.5, oy + 0.5, paper.w * scale, paper.h * scale);
+
+  // Strokes
+  ctx.strokeStyle = '#4fc3f7';
+  ctx.lineWidth   = Math.max(0.4, scale * 0.25);
+  ctx.lineJoin    = 'round';
+  ctx.lineCap     = 'round';
+  for (const s of strokes) {
+    if (s.length < 4) continue;
+    ctx.beginPath();
+    ctx.moveTo(px(s[0]), py(s[1]));
+    for (let i = 2; i < s.length; i += 2) ctx.lineTo(px(s[i]), py(s[i+1]));
+    ctx.stroke();
+  }
+
+  // BBox overlay
+  if (bboxData) {
+    const { minX, minY, width, height } = bboxData;
+    ctx.strokeStyle = '#FF6F00';
+    ctx.lineWidth   = 1.5;
+    ctx.setLineDash([5, 3]);
+    ctx.strokeRect(px(minX), py(minY), width * scale, height * scale);
+    ctx.setLineDash([]);
+    // Corner dots
+    ctx.fillStyle = '#FF6F00';
+    for (const [cx2, cy2] of [[minX, minY], [minX+width, minY+height]]) {
+      ctx.beginPath(); ctx.arc(px(cx2), py(cy2), 3, 0, Math.PI*2); ctx.fill();
+    }
+  }
+
+  document.getElementById('previewEmpty').style.display = 'none';
+}
+
+async function fetchPreview() {
+  const res = await api('/api/preview', 'POST', getOpts());
+  if (!res || !res.ok) return;
+  previewData = res;
+  renderPreview();
+}
+
+// Re-render on resize
+new ResizeObserver(() => { if (previewData) renderPreview(); }).observe(previewWrap);
 
 // ─── Log ──────────────────────────────────────────────────────────────────────
 const logEl = document.getElementById('log');
@@ -299,8 +394,11 @@ async function uploadFile(file) {
     document.getElementById('dropText').textContent = `✓ ${file.name}`;
     dropzone.classList.add('loaded');
     addLog('sys', `Loaded: ${file.name}  (${(data.size/1024).toFixed(1)} KB)`);
-    bboxData = null;
+    bboxData    = null;
+    previewData = null;
     document.getElementById('bboxResult').style.display = 'none';
+    document.getElementById('previewEmpty').style.display = 'block';
+    fetchPreview();
   } else {
     addLog('err', `Upload failed: ${data.error}`);
   }
@@ -363,6 +461,9 @@ document.getElementById('btnBbox').onclick = async () => {
   }
 
   addLog('sys', `BBox: ${bbox.width.toFixed(1)}×${bbox.height.toFixed(1)}mm  strokes:${strokeCount}`);
+
+  // Refresh preview with bbox overlay (re-fetch if paper/margin changed, else just redraw)
+  if (previewData) renderPreview(); else fetchPreview();
 };
 
 document.getElementById('btnMoveLT').onclick = async () => {

@@ -130,6 +130,32 @@ app.post('/api/bbox', (req, res) => {
   }
 });
 
+// Preview (coarse resolution for fast rendering)
+app.post('/api/preview', (req, res) => {
+  if (!currentSvg) return res.status(400).json({ error: 'No SVG loaded' });
+  try {
+    const parseOpts = { ...resolveParseOpts(req.body), minDist: 2.0 };
+    const strokes   = parseSvgPaths(currentSvg, parseOpts);
+    const paper     = req.body.paper
+      ? (PAPER_SIZES[req.body.paper.toLowerCase()] || PAPER_SIZES.a3)
+      : PAPER_SIZES.a3;
+
+    // Compact format: array of flat [x,y,x,y,...] with 1-decimal precision
+    const compact = strokes.map(s => {
+      const a = new Array(s.length * 2);
+      for (let i = 0; i < s.length; i++) {
+        a[i * 2]     = Math.round(s[i].x * 10) / 10;
+        a[i * 2 + 1] = Math.round(s[i].y * 10) / 10;
+      }
+      return a;
+    });
+
+    res.json({ ok: true, paper, strokes: compact, strokeCount: strokes.length });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // Start drawing
 app.post('/api/draw', async (req, res) => {
   if (!currentSvg) return res.status(400).json({ error: 'No SVG loaded' });
