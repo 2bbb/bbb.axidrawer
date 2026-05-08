@@ -171,9 +171,20 @@ function parsePaper(name) {
 const DEFAULT_PAPER = PAPER_SIZES.a3;
 const MIN_DIST_MM = 0.3;
 
-// opts: { targetW, targetH, mt, mr, mb, ml, minDist }
+// opts: { targetW, targetH, mt, mr, mb, ml, minDist, warnings }
+// warnings: optional array; unsupported commands/transforms are pushed as
+//   { kind: 'path', code: 'A' } or { kind: 'transform', value: 'skewX' }
 function parseSvgPaths(svgContent, opts = {}) {
   const { targetW = null, targetH = null, mt = 0, mr = 0, mb = 0, ml = 0, minDist = MIN_DIST_MM } = opts;
+
+  // Deduplicated warning collector
+  const _warnSeen = new Set();
+  const warn = (key, obj) => {
+    if (opts.warnings && !_warnSeen.has(key)) {
+      _warnSeen.add(key);
+      opts.warnings.push(obj);
+    }
+  };
 
   const parser = new XMLParser({
     ignoreAttributes: false,
@@ -216,9 +227,18 @@ function parseSvgPaths(svgContent, opts = {}) {
   // Collect { d, mat } pairs recursively, accumulating SVG transforms
   const pathItems = [];
 
+  // Scan for unsupported transform functions (skewX/skewY) and warn
+  const warnTransform = (str) => {
+    if (!str) return;
+    for (const m of String(str).matchAll(/(skewX|skewY)\s*\(/g)) {
+      warn(`transform:${m[1]}`, { kind: 'transform', value: m[1] });
+    }
+  };
+
   function collect(node, mat) {
     if (!node || typeof node !== 'object') return;
     mat = mat || IDENTITY_MAT;
+    warnTransform(node.transform);
     const nodeMat = node.transform
       ? multiplyMat(mat, parseSvgTransform(String(node.transform)))
       : mat;
@@ -226,6 +246,7 @@ function parseSvgPaths(svgContent, opts = {}) {
     if (Array.isArray(node.path)) {
       for (const p of node.path) {
         if (p.d) {
+          warnTransform(p.transform);
           const pMat = p.transform ? multiplyMat(nodeMat, parseSvgTransform(String(p.transform))) : nodeMat;
           pathItems.push({ d: p.d, mat: pMat });
         }
@@ -236,6 +257,7 @@ function parseSvgPaths(svgContent, opts = {}) {
       for (const r of node.rect) {
         const d = rectToPathD(r);
         if (d) {
+          warnTransform(r.transform);
           const rMat = r.transform ? multiplyMat(nodeMat, parseSvgTransform(String(r.transform))) : nodeMat;
           pathItems.push({ d, mat: rMat });
         }
@@ -347,7 +369,9 @@ function parseSvgPaths(svgContent, opts = {}) {
           lastCtrl = null;
           break;
 
-        // A (arc) not yet supported
+        default:
+          warn(`cmd:${cmd.code}`, { kind: 'path', code: cmd.code });
+          break;
       }
       lastCode = cmd.code;
     }
@@ -606,11 +630,17 @@ async function main() {
   const ml = mx, mr = mx, mt = my, mb = my;
 
   const svgContent = fs.readFileSync(opts.file, 'utf8');
+  const warnings = [];
   const strokes = parseSvgPaths(svgContent, {
     targetW: paperW, targetH: paperH, mt, mr, mb, ml,
     minDist: opts.noMinDist ? 0 : MIN_DIST_MM,
+    warnings,
   });
 
+  if (warnings.length > 0) {
+    const labels = warnings.map(w => w.kind === 'path' ? `path:${w.code}` : `transform:${w.value}`);
+    console.warn(`Warning: unsupported SVG features skipped: ${labels.join(', ')}`);
+  }
   if (strokes.length === 0) { console.error('No drawable elements found in SVG.'); process.exit(1); }
 
   if (opts.bbox) {

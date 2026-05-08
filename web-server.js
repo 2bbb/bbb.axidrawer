@@ -120,10 +120,11 @@ app.post('/api/upload', upload.single('svg'), (req, res) => {
 app.post('/api/bbox', (req, res) => {
   if (!currentSvg) return res.status(400).json({ error: 'No SVG loaded' });
   try {
-    const strokes = parseSvgPaths(currentSvg, resolveParseOpts(req.body));
+    const warnings = [];
+    const strokes  = parseSvgPaths(currentSvg, { ...resolveParseOpts(req.body), warnings });
     if (!strokes.length) return res.status(400).json({ error: 'No drawable elements found' });
     const bbox = computeBbox(strokes);
-    res.json({ ok: true, bbox, strokeCount: strokes.length });
+    res.json({ ok: true, bbox, strokeCount: strokes.length, warnings });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

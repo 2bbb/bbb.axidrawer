@@ -74,6 +74,12 @@ button:hover:not(:disabled) { opacity: .85; }
 #bboxResult .dim   { color: #4fc3f7; font-size: 13px; }
 .bbox-btns { display: flex; gap: 5px; margin-top: 6px; }
 .bbox-btns button { flex: 1; }
+#bboxWarnings {
+  margin-top: 6px; padding: 5px 7px; background: #1c1600; border: 1px solid #4a3800;
+  border-radius: 3px; color: #FFB300; font-size: 11px; display: none;
+}
+#bboxWarnings .warn-title { font-weight: bold; margin-bottom: 2px; }
+#bboxWarnings .warn-item  { color: #e0a800; }
 
 /* Progress bar */
 #progressWrap { padding: 8px 14px; background: #1a1a1a; border-top: 1px solid #2a2a2a; flex-shrink: 0; }
@@ -182,6 +188,10 @@ hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
     <div id="bboxResult">
       <div class="dim" id="bboxDim">—</div>
       <div class="coord" id="bboxCoords">—</div>
+      <div id="bboxWarnings">
+        <div class="warn-title">⚠ Unsupported (skipped):</div>
+        <div id="bboxWarnList"></div>
+      </div>
       <div class="bbox-btns">
         <button class="btn-gray btn-small" id="btnMoveLT">→ Top-Left</button>
         <button class="btn-gray btn-small" id="btnMoveRB">→ Bottom-Right</button>
@@ -322,15 +332,36 @@ document.getElementById('btnApplyPen').onclick = async () => {
 
 // ─── BBox ────────────────────────────────────────────────────────────────────
 document.getElementById('btnBbox').onclick = async () => {
-  const res  = await api('/api/bbox', 'POST', getOpts());
+  const res = await api('/api/bbox', 'POST', getOpts());
   if (!res || !res.ok) return;
-  const { bbox, strokeCount } = res;
+  const { bbox, strokeCount, warnings = [] } = res;
   bboxData = bbox;
   document.getElementById('bboxResult').style.display = 'block';
   document.getElementById('bboxDim').textContent =
     `${bbox.width.toFixed(1)} × ${bbox.height.toFixed(1)} mm  (${strokeCount} strokes)`;
   document.getElementById('bboxCoords').textContent =
     `TL (${bbox.minX.toFixed(1)}, ${bbox.minY.toFixed(1)})  BR (${bbox.maxX.toFixed(1)}, ${bbox.maxY.toFixed(1)})`;
+
+  // Warnings
+  const warnBox  = document.getElementById('bboxWarnings');
+  const warnList = document.getElementById('bboxWarnList');
+  warnList.innerHTML = '';
+  if (warnings.length > 0) {
+    for (const w of warnings) {
+      const label = w.kind === 'path'
+        ? `path command "${w.code}"${w.code === 'A' ? ' (arc)' : ''}`
+        : `transform "${w.value}"`;
+      const div = document.createElement('div');
+      div.className = 'warn-item';
+      div.textContent = `• ${label}`;
+      warnList.appendChild(div);
+    }
+    warnBox.style.display = 'block';
+    addLog('sys', `Warnings: ${warnings.map(w => w.kind === 'path' ? w.code : w.value).join(', ')}`);
+  } else {
+    warnBox.style.display = 'none';
+  }
+
   addLog('sys', `BBox: ${bbox.width.toFixed(1)}×${bbox.height.toFixed(1)}mm  strokes:${strokeCount}`);
 };
 
