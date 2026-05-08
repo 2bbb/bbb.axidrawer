@@ -1,8 +1,11 @@
 # axidrawer
 
-AxiDraw SE/A3 を OSC 経由でリアルタイム制御する Python ブリッジ。
+AxiDraw SE/A3 制御ツール。用途に応じて 2 つのモードを使い分ける。
 
-EBB (EiBotBoard) のシリアルコマンドを OSC メッセージに変換し、Max/MSP や openFrameworks 等からプロッターを直接操作できる。
+| モード | 用途 | 起動 |
+|---|---|---|
+| **Web UI 版**（Python） | SVG ファイルを最適化して描画 | `npm run plot` |
+| **リアルタイム OSC 版** | Max/MSP・oF からリアルタイム制御 | `python main.py` |
 
 ## Prerequisites
 
@@ -17,12 +20,100 @@ EBB (EiBotBoard) のシリアルコマンドを OSC メッセージに変換し�
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+
+# SVG 描画 (OSC 版) を使う場合のみ
+npm install
 ```
 
-## Run
+---
+
+## Web UI 版（Python オールインワン）
+
+SVG ファイルをブラウザからアップロードして描画する。OSC 不要、Node.js 不要。
+
+```
+Browser ←→ plot_server.py (FastAPI + WebSocket) → draw_engine.py → EBB
+               ↑
+           svg_parser.py / stroke_optimizer.py / motion_planner.py
+```
+
+### Run
 
 ```bash
+npm run plot
+# または
+.venv/bin/uvicorn plot_server:app --host 127.0.0.1 --port 3000
+```
+
+ブラウザで `http://localhost:3000` を開く。EBB は起動時に自動接続。`Ctrl+C` で終了。
+
+### 機能
+
+- SVG ドラッグ&ドロップ / ファイル選択
+- 用紙サイズ・マージン指定（A2〜A4, Letter, カスタム）
+- ストロークのプレビュー表示（描画前確認）
+- BBox 計算 + 端点移動（左上/右下コーナー確認）
+- ペン高さ・バッファ調整
+- ストローク最適化（最近傍順序 + ギャップマージ）
+- 描画進捗リアルタイム表示 / 途中再開
+
+### 最適化アルゴリズム
+
+**ストローク順序**  
+最近傍法でストローク順を並び替え、ペンアップ移動を最小化。
+
+**ギャップマージ (Plan D)**  
+隣接ストローク間のギャップが `merge_threshold`（デフォルト 1.5mm）以下の場合、ペンを下ろしたまま接続。
+ペンアップ/ダウン 1 回あたり約 450ms のオーバーヘッドを削減。
+
+**速度プロファイル (Plan C)**  
+セグメント間の角度からジャンクション速度を計算:
+
+```
+v_junction = v_max × (cos(θ) + 1) / 2
+```
+
+直線継続: 速度維持、鋭角: 減速、U ターン: 停止。前向き/後ろ向きスイープで実現可能な速度を確定。
+
+**FIFO 先送り (Plan B)**  
+各 LM コマンドを移動時間の 90% で送信し、EBB FIFO に次のコマンドを先読み。
+ストローク内は `clear=0` でアキュムレータを継続し速度の不連続を解消。
+
+### REST API
+
+| Method | Path | 説明 |
+|---|---|---|
+| POST | `/api/upload` | SVG アップロード |
+| POST | `/api/bbox` | BBox 計算 + 警告取得 |
+| POST | `/api/preview` | プレビュー用ストローク取得（2mm 解像度） |
+| POST | `/api/draw` | 描画開始（バックグラウンド） |
+| POST | `/api/draw/stop` | 描画キャンセル |
+| POST | `/api/move` | 指定座標に移動（ペンアップ） |
+| POST | `/api/pen` | ペン高さ / バッファ / 状態設定 |
+| GET  | `/api/status` | 現在状態取得 |
+| WS   | `/ws` | リアルタイムログ・進捗通知 |
+
+---
+
+## リアルタイム OSC 版（Node.js + main.py）
+
+Max/MSP・openFrameworks 等から OSC でリアルタイム制御する構成。
+コマンドを即時キューに積み、モーターを外部からダイレクト操作できる。
+
+```
+Max/MSP / oF ──OSC──> main.py (Python) → EBB
+                         ↑
+                 draw-svg.js (Node.js) で SVG 描画も可能
+```
+
+### Run
+
+```bash
+# Python OSC サーバー起動（先に起動する）
 .venv/bin/python main.py
+
+# SVG 描画（別ターミナル）
+npm run draw -- drawing.svg --paper a3 --margin 20 --speed 50
 ```
 
 起動後のフロー:
@@ -33,7 +124,7 @@ pip install -r requirements.txt
 
 `Ctrl+C` で終了（ペンを上げてモーターを解放）。
 
-## OSC Commands
+### OSC Commands
 
 受信ポート: `9000` (UDP)
 
@@ -43,6 +134,7 @@ pip install -r requirements.txt
 | `/rmove` | `dx(float) dy(float)` | 相対移動 (mm) |
 | `/pen` | `state(int)` | 0=UP, 1=DOWN |
 | `/pen_height` | `value(float)` | ペンダウン高さ 0.0〜1.0 |
+| `/pen_delay_buffer` | `value(int)` | 遅延バッファ (ms) |
 | `/speed` | `value(float)` | 移動速度 (mm/s), 1〜380 |
 | `/home` | — | ペンを上げて原点 (0,0) に戻る |
 | `/motors` | `state(int)` | 0=モーター解放, 1=モーター有効 |
@@ -55,7 +147,7 @@ pip install -r requirements.txt
 
 | Address | Args |
 |---|---|
-| `/status` | `x(float) y(float) pen_down(int) speed(float)` |
+| `/status` | `x(float) y(float) pen_down(int) speed(float) pen_height(float) pen_delay_buffer_ms(int) pen_delay_ms(int)` |
 
 ### テスト送信
 
@@ -72,29 +164,7 @@ c.send_message("/pen", [0])
 c.send_message("/home", [])
 ```
 
-## Configuration
-
-`config.py` を編集:
-
-| Key | Default | Description |
-|---|---|---|
-| `SERIAL_PORT` | `/dev/tty.usbmodem1301` | EBB のシリアルポート |
-| `OSC_PORT` | `9000` | OSC 受信ポート |
-| `OSC_REPLY_HOST` | `127.0.0.1` | `/status` 応答先ホスト |
-| `OSC_REPLY_PORT` | `9001` | `/status` 応答先ポート |
-| `DEFAULT_SPEED` | `50.0` | 初期移動速度 (mm/s) |
-
-## SVG 描画 (Node.js)
-
-`draw-svg.js` — SVG ファイルをパースして OSC 経由でプロッターに描画させるスクリプト。
-
-### Setup
-
-```bash
-npm install
-```
-
-### Usage
+### SVG 描画 (draw-svg.js)
 
 ```bash
 node draw-svg.js <file.svg> [options]
@@ -115,40 +185,42 @@ node draw-svg.js <file.svg> [options]
 | `--bbox` | バウンディングボックスを表示して終了（描画しない） |
 | `--dry-run` | OSC を送信せずにストローク情報だけ表示 |
 
-### Examples
+### Configuration
 
-```bash
-# A3・マージン20mmで描画
-node draw-svg.js drawing.svg --paper a3 --margin 20 --speed 30
+`config.py` を編集:
 
-# 描画前に座標範囲を確認
-node draw-svg.js drawing.svg --paper a3 --margin 20 --bbox
+| Key | Default | Description |
+|---|---|---|
+| `SERIAL_PORT` | `/dev/tty.usbmodem1301` | EBB のシリアルポート（自動検出にフォールバック） |
+| `OSC_PORT` | `9000` | OSC 受信ポート |
+| `OSC_REPLY_HOST` | `127.0.0.1` | `/status` 応答先ホスト |
+| `OSC_REPLY_PORT` | `9001` | `/status` 応答先ポート |
+| `DEFAULT_SPEED` | `50.0` | 初期移動速度 (mm/s) |
 
-# 中断後に再開
-node draw-svg.js drawing.svg --paper a3 --margin 20 --speed 30 --resume
-
-# timing-buffer を調整（モーターが脱調する場合は大きくする）
-node draw-svg.js drawing.svg --paper a3 --margin 20 --speed 50 --timing-buffer 1.6
-```
-
-### Notes
-
-- SVG の `<path>` 要素のみ対応（`<rect>`, `<circle>` 等は未対応）
-- `viewBox` と用紙サイズからスケールを自動計算。アスペクト比を保持してフィット
-- ベジェ曲線は 0.3mm 未満の点を間引いて送信ポイント数を削減
-- ストローク順を最近傍法で自動最適化。ペンアップ中の移動距離を大幅削減（例: 1162m → 19m）
-- ペンの上げ下げ・移動タイミングはスクリプトが自動制御。Pythonサーバー側のキューが溢れないよう、各移動の完了を待ってから次のコマンドを送信する
+---
 
 ## Project Structure
 
 ```
-main.py          エントリポイント
-config.py        設定
-ebb.py           EBB シリアル通信レイヤー
-plotter.py       状態管理・座標変換 (CoreXY)
-osc_server.py    OSC 受信・ディスパッチ
-draw-svg.js      SVG 描画スクリプト (Node.js)
-package.json     Node.js 依存パッケージ
+# Web UI 版（Python）
+plot_server.py      FastAPI サーバー（Web UI + EBB 制御）
+svg_parser.py       SVG → ストローク変換（svg.path ライブラリ）
+stroke_optimizer.py ストローク順序最適化 + ギャップマージ（Plan C/D）
+motion_planner.py   速度プロファイル計算（ジャンクションブレンド）
+draw_engine.py      asyncio 描画エンジン（FIFO 先送り）
+public/index.html   ブラウザ UI
+
+# リアルタイム OSC 版
+main.py             エントリポイント（OSC 版）
+config.py           設定
+osc_server.py       OSC 受信・ディスパッチ
+draw-svg.js         SVG 描画スクリプト（Node.js）
+package.json        Node.js 依存パッケージ
+
+# 共用
+ebb.py              EBB シリアル通信レイヤー
+plotter.py          状態管理・座標変換 (CoreXY)
+requirements.txt    Python 依存パッケージ
 ```
 
 ## Notes
@@ -156,4 +228,4 @@ package.json     Node.js 依存パッケージ
 - AxiDraw SE/A3 は CoreXY 機構 (Motor1+Motor2=横, Motor1-Motor2=縦)
 - 移動範囲: X=430mm (横), Y=297mm (縦)
 - 分解能: 80 steps/mm
-- EBB の `SM` コマンドは中断不可. 移動中の新コマンドはキューイングされる
+- シリアルポートは `/dev/tty.usbmodem*` を自動検出（見つからない場合は `SERIAL_PORT` 環境変数または `config.py` を参照）
