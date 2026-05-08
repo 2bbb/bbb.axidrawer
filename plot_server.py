@@ -73,8 +73,10 @@ def _find_serial_port():
 
 # ─── App state ────────────────────────────────────────────────────────────────
 
-_SVG_CACHE_PATH = '/tmp/axidrawer-upload.svg'
-_PARAMS_CACHE_PATH = '/tmp/axidrawer-params.json'
+_DATA_DIR = Path(__file__).parent / 'data'
+_DATA_DIR.mkdir(exist_ok=True)
+_SVG_CACHE_PATH    = str(_DATA_DIR / 'upload.svg')
+_PARAMS_CACHE_PATH = str(_DATA_DIR / 'params.json')
 
 DEFAULT_UI_PARAMS = {
     'paper': 'a3',
