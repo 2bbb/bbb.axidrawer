@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AxiDrawer</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font: 13px/1.5 "SF Mono", "Fira Code", monospace; background: #111; color: #ccc; height: 100vh; display: flex; flex-direction: column; }
+
+header {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 14px; background: #1a1a1a; border-bottom: 1px solid #2a2a2a;
+  flex-shrink: 0;
+}
+header h1 { font-size: 14px; color: #eee; margin-right: auto; letter-spacing: 1px; }
+
+.main { display: flex; flex: 1; overflow: hidden; }
+.panel { padding: 12px; overflow-y: auto; }
+.left  { width: 300px; min-width: 260px; border-right: 1px solid #2a2a2a; flex-shrink: 0; }
+.right { flex: 1; display: flex; flex-direction: column; }
+
+/* Drop zone */
+#dropzone {
+  border: 2px dashed #333; border-radius: 6px; padding: 20px 12px;
+  text-align: center; cursor: pointer; transition: border-color .2s;
+  color: #666; margin-bottom: 10px;
+}
+#dropzone.hover { border-color: #2196F3; color: #2196F3; }
+#dropzone.loaded { border-color: #4CAF50; color: #4CAF50; }
+#fileInput { display: none; }
+
+/* Section headings */
+.sec { font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #555; margin: 12px 0 6px; }
+
+/* Form rows */
+.row { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+.row label { width: 80px; color: #888; flex-shrink: 0; font-size: 12px; }
+.row input, .row select {
+  flex: 1; background: #1e1e1e; border: 1px solid #333; color: #ccc;
+  padding: 3px 6px; border-radius: 3px; font: inherit;
+}
+.row input[type=range] { padding: 0; }
+.row .unit { color: #555; font-size: 11px; flex-shrink: 0; }
+.row .calc { color: #aaa; font-size: 11px; flex-shrink: 0; min-width: 55px; text-align: right; }
+
+/* Buttons */
+button {
+  padding: 5px 10px; border: none; border-radius: 3px; cursor: pointer;
+  font: inherit; font-size: 12px; transition: opacity .15s;
+}
+button:disabled { opacity: .35; cursor: default; }
+button:hover:not(:disabled) { opacity: .85; }
+.btn-blue   { background: #1565C0; color: #fff; }
+.btn-green  { background: #2E7D32; color: #fff; }
+.btn-red    { background: #B71C1C; color: #fff; }
+.btn-gray   { background: #333;    color: #ccc; }
+.btn-small  { padding: 3px 8px; font-size: 11px; }
+.btn-full   { width: 100%; margin-bottom: 5px; }
+
+/* Python status dot */
+.dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.dot.stopped  { background: #555; }
+.dot.starting { background: #FF9800; }
+.dot.running  { background: #4CAF50; }
+.dot.error    { background: #f44336; }
+
+/* BBox result */
+#bboxResult {
+  background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 4px;
+  padding: 8px; margin: 6px 0; font-size: 11px; display: none;
+}
+#bboxResult .coord { color: #aaa; }
+#bboxResult .dim   { color: #4fc3f7; font-size: 13px; }
+.bbox-btns { display: flex; gap: 5px; margin-top: 6px; }
+.bbox-btns button { flex: 1; }
+
+/* Progress bar */
+#progressWrap { padding: 8px 14px; background: #1a1a1a; border-top: 1px solid #2a2a2a; flex-shrink: 0; }
+#progressBar  { height: 4px; background: #333; border-radius: 2px; overflow: hidden; }
+#progressFill { height: 100%; background: #1565C0; width: 0%; transition: width .3s; }
+#progressText { font-size: 11px; color: #666; margin-top: 3px; }
+
+/* Log */
+#log {
+  flex: 1; padding: 8px 10px; overflow-y: auto; font-size: 11px;
+  line-height: 1.6; color: #888; background: #111;
+}
+#log .line { white-space: pre-wrap; word-break: break-all; }
+#log .line.sys    { color: #555; }
+#log .line.python { color: #888; }
+#log .line.draw   { color: #4fc3f7; }
+#log .line.err    { color: #ef9a9a; }
+
+/* Divider */
+hr { border: none; border-top: 1px solid #222; margin: 10px 0; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>AxiDrawer</h1>
+  <div class="dot stopped" id="pyDot"></div>
+  <span id="pyLabel" style="color:#555;font-size:11px">stopped</span>
+  <button class="btn-green btn-small" id="btnPyStart">Start</button>
+  <button class="btn-gray  btn-small" id="btnPyStop">Stop</button>
+  <button class="btn-gray  btn-small" id="btnPyRestart">Restart</button>
+</header>
+
+<div class="main">
+  <!-- ── Left panel ── -->
+  <div class="left panel">
+
+    <!-- File drop -->
+    <div id="dropzone" onclick="document.getElementById('fileInput').click()">
+      <div id="dropText">Drop SVG here or click to browse</div>
+    </div>
+    <input type="file" id="fileInput" accept=".svg">
+
+    <!-- Paper / margin -->
+    <div class="sec">Paper & Layout</div>
+    <div class="row">
+      <label>Paper</label>
+      <select id="selPaper">
+        <option value="a3">A3  420×297</option>
+        <option value="a4">A4  297×210</option>
+        <option value="b4">B4  364×257</option>
+        <option value="b5">B5  257×182</option>
+        <option value="">Custom</option>
+      </select>
+    </div>
+    <div class="row" id="rowCustom" style="display:none">
+      <label>Size</label>
+      <input type="number" id="inWidth"  placeholder="W" style="width:60px">
+      <span class="unit">×</span>
+      <input type="number" id="inHeight" placeholder="H" style="width:60px">
+      <span class="unit">mm</span>
+    </div>
+    <div class="row">
+      <label>Margin</label>
+      <input type="number" id="inMargin" value="20" min="0" step="1">
+      <span class="unit">mm</span>
+    </div>
+
+    <!-- Speed / timing -->
+    <div class="sec">Motion</div>
+    <div class="row">
+      <label>Speed</label>
+      <input type="number" id="inSpeed" value="50" min="1" max="380" step="1">
+      <span class="unit">mm/s</span>
+    </div>
+    <div class="row">
+      <label>Timing</label>
+      <input type="number" id="inTiming" value="0.9" min="0.5" max="2.0" step="0.05">
+      <span class="unit">buf</span>
+    </div>
+    <div class="row">
+      <label>Pen delay</label>
+      <input type="number" id="inPenDelay" value="300" min="10" max="2000" step="10">
+      <span class="unit">ms</span>
+    </div>
+
+    <!-- Pen height -->
+    <div class="sec">Pen</div>
+    <div class="row">
+      <label>Height</label>
+      <input type="range" id="sliderHeight" min="0" max="1" step="0.01" value="0.5">
+      <span class="calc" id="heightVal">0.50</span>
+    </div>
+    <div class="row">
+      <label>Buffer</label>
+      <input type="number" id="inDelayBuf" value="50" min="0" max="500" step="10">
+      <span class="unit">ms</span>
+      <span class="calc" id="delayCalc">~250ms</span>
+    </div>
+    <button class="btn-gray btn-full" id="btnApplyPen">Apply pen config</button>
+
+    <hr>
+
+    <!-- BBox -->
+    <button class="btn-gray btn-full" id="btnBbox">Calc BBox</button>
+    <div id="bboxResult">
+      <div class="dim" id="bboxDim">—</div>
+      <div class="coord" id="bboxCoords">—</div>
+      <div class="bbox-btns">
+        <button class="btn-gray btn-small" id="btnMoveLT">→ Top-Left</button>
+        <button class="btn-gray btn-small" id="btnMoveRB">→ Bottom-Right</button>
+      </div>
+    </div>
+
+    <hr>
+
+    <!-- Draw / stop -->
+    <div style="display:flex;gap:6px;margin-bottom:5px">
+      <input type="checkbox" id="chkResume"> <label for="chkResume" style="color:#888;font-size:12px">Resume</label>
+      <input type="checkbox" id="chkNoOpt"> <label for="chkNoOpt" style="color:#888;font-size:12px">No optimize</label>
+    </div>
+    <button class="btn-blue btn-full" id="btnDraw">▶ Draw</button>
+    <button class="btn-red  btn-full" id="btnStop" disabled>■ Stop</button>
+  </div>
+
+  <!-- ── Right panel (log) ── -->
+  <div class="right">
+    <div id="log"></div>
+    <div id="progressWrap">
+      <div id="progressBar"><div id="progressFill"></div></div>
+      <div id="progressText">—</div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ─── State ────────────────────────────────────────────────────────────────────
+let bboxData = null;
+
+// ─── WebSocket ────────────────────────────────────────────────────────────────
+let ws;
+function connectWS() {
+  ws = new WebSocket(`ws://${location.host}`);
+  ws.onmessage = ({ data }) => {
+    const msg = JSON.parse(data);
+    switch (msg.type) {
+      case 'log':    addLog(msg.src, msg.line); break;
+      case 'python': updatePythonStatus(msg.status); break;
+      case 'draw':   updateDraw(msg); break;
+    }
+  };
+  ws.onclose = () => setTimeout(connectWS, 2000);
+}
+connectWS();
+
+// ─── Log ──────────────────────────────────────────────────────────────────────
+const logEl = document.getElementById('log');
+function addLog(src, text) {
+  const div = document.createElement('div');
+  div.className = `line ${src}`;
+  div.textContent = text;
+  logEl.appendChild(div);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+// ─── Python status ────────────────────────────────────────────────────────────
+function updatePythonStatus(status) {
+  document.getElementById('pyDot').className   = `dot ${status}`;
+  document.getElementById('pyLabel').textContent = status;
+}
+
+document.getElementById('btnPyStart').onclick   = () => api('/api/python/start', 'POST');
+document.getElementById('btnPyStop').onclick    = () => api('/api/python/stop', 'POST');
+document.getElementById('btnPyRestart').onclick = () => api('/api/python/restart', 'POST');
+
+// ─── Draw progress ────────────────────────────────────────────────────────────
+function updateDraw({ active, current, total }) {
+  document.getElementById('btnDraw').disabled = !!active;
+  document.getElementById('btnStop').disabled = !active;
+  if (active && total) {
+    const pct = Math.round((current / total) * 100);
+    document.getElementById('progressFill').style.width = pct + '%';
+    document.getElementById('progressText').textContent = `Stroke ${current}/${total}  (${pct}%)`;
+  } else if (!active) {
+    document.getElementById('progressFill').style.width = '0%';
+    document.getElementById('progressText').textContent = '—';
+  }
+}
+
+// ─── File D&D ─────────────────────────────────────────────────────────────────
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+
+['dragenter','dragover'].forEach(e => dropzone.addEventListener(e, ev => {
+  ev.preventDefault(); dropzone.classList.add('hover');
+}));
+['dragleave','drop'].forEach(e => dropzone.addEventListener(e, () => dropzone.classList.remove('hover')));
+dropzone.addEventListener('drop', ev => {
+  ev.preventDefault();
+  const file = ev.dataTransfer.files[0];
+  if (file) uploadFile(file);
+});
+fileInput.addEventListener('change', () => {
+  if (fileInput.files[0]) uploadFile(fileInput.files[0]);
+});
+
+async function uploadFile(file) {
+  const fd = new FormData();
+  fd.append('svg', file);
+  const res = await fetch('/api/upload', { method: 'POST', body: fd });
+  const data = await res.json();
+  if (data.ok) {
+    document.getElementById('dropText').textContent = `✓ ${file.name}`;
+    dropzone.classList.add('loaded');
+    addLog('sys', `Loaded: ${file.name}  (${(data.size/1024).toFixed(1)} KB)`);
+    bboxData = null;
+    document.getElementById('bboxResult').style.display = 'none';
+  } else {
+    addLog('err', `Upload failed: ${data.error}`);
+  }
+}
+
+// ─── Paper / custom size ──────────────────────────────────────────────────────
+document.getElementById('selPaper').addEventListener('change', function() {
+  document.getElementById('rowCustom').style.display = this.value === '' ? 'flex' : 'none';
+});
+
+// ─── Pen height slider ────────────────────────────────────────────────────────
+function updateDelayCalc() {
+  const h   = parseFloat(document.getElementById('sliderHeight').value);
+  const buf = parseInt(document.getElementById('inDelayBuf').value, 10) || 0;
+  const ms  = Math.max(10, Math.floor((1.0 - h) * 400) + buf);
+  document.getElementById('heightVal').textContent  = h.toFixed(2);
+  document.getElementById('delayCalc').textContent  = `~${ms}ms`;
+}
+document.getElementById('sliderHeight').addEventListener('input', updateDelayCalc);
+document.getElementById('inDelayBuf').addEventListener('input', updateDelayCalc);
+updateDelayCalc();
+
+document.getElementById('btnApplyPen').onclick = async () => {
+  const height      = parseFloat(document.getElementById('sliderHeight').value);
+  const delayBuffer = parseInt(document.getElementById('inDelayBuf').value, 10);
+  await api('/api/pen', 'POST', { height, delayBuffer });
+  addLog('sys', `Pen height: ${height.toFixed(2)}  delay buffer: ${delayBuffer}ms`);
+};
+
+// ─── BBox ────────────────────────────────────────────────────────────────────
+document.getElementById('btnBbox').onclick = async () => {
+  const res  = await api('/api/bbox', 'POST', getOpts());
+  if (!res || !res.ok) return;
+  const { bbox, strokeCount } = res;
+  bboxData = bbox;
+  document.getElementById('bboxResult').style.display = 'block';
+  document.getElementById('bboxDim').textContent =
+    `${bbox.width.toFixed(1)} × ${bbox.height.toFixed(1)} mm  (${strokeCount} strokes)`;
+  document.getElementById('bboxCoords').textContent =
+    `TL (${bbox.minX.toFixed(1)}, ${bbox.minY.toFixed(1)})  BR (${bbox.maxX.toFixed(1)}, ${bbox.maxY.toFixed(1)})`;
+  addLog('sys', `BBox: ${bbox.width.toFixed(1)}×${bbox.height.toFixed(1)}mm  strokes:${strokeCount}`);
+};
+
+document.getElementById('btnMoveLT').onclick = async () => {
+  if (!bboxData) return;
+  await api('/api/move', 'POST', { x: bboxData.minX, y: bboxData.minY });
+  addLog('sys', `Move → TL (${bboxData.minX.toFixed(1)}, ${bboxData.minY.toFixed(1)})`);
+};
+document.getElementById('btnMoveRB').onclick = async () => {
+  if (!bboxData) return;
+  await api('/api/move', 'POST', { x: bboxData.maxX, y: bboxData.maxY });
+  addLog('sys', `Move → BR (${bboxData.maxX.toFixed(1)}, ${bboxData.maxY.toFixed(1)})`);
+};
+
+// ─── Draw / Stop ──────────────────────────────────────────────────────────────
+document.getElementById('btnDraw').onclick = async () => {
+  const opts = {
+    ...getOpts(),
+    resume:    document.getElementById('chkResume').checked,
+    noOptimize: document.getElementById('chkNoOpt').checked,
+    penDelayMs: parseInt(document.getElementById('inPenDelay').value, 10),
+  };
+  const res = await api('/api/draw', 'POST', opts);
+  if (res && res.ok) {
+    addLog('draw', `Drawing started: ${res.strokeCount} strokes (from ${res.startFrom})`);
+  }
+};
+document.getElementById('btnStop').onclick = () => api('/api/draw/stop', 'POST');
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+function getOpts() {
+  const paper  = document.getElementById('selPaper').value;
+  const margin = parseFloat(document.getElementById('inMargin').value || 0);
+  const speed  = parseFloat(document.getElementById('inSpeed').value  || 50);
+  const timing = parseFloat(document.getElementById('inTiming').value || 0.9);
+  const opts   = { margin, speed, timingBuffer: timing };
+  if (paper) {
+    opts.paper = paper;
+  } else {
+    const w = document.getElementById('inWidth').value;
+    const h = document.getElementById('inHeight').value;
+    if (w) opts.width  = parseFloat(w);
+    if (h) opts.height = parseFloat(h);
+  }
+  return opts;
+}
+
+async function api(path, method, body) {
+  try {
+    const res = await fetch(path, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body:    body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json();
+    if (data.error) addLog('err', `${path}: ${data.error}`);
+    return data;
+  } catch (e) {
+    addLog('err', `${path}: ${e.message}`);
+    return null;
+  }
+}
+
+// ─── Init ─────────────────────────────────────────────────────────────────────
+fetch('/api/status').then(r => r.json()).then(s => {
+  updatePythonStatus(s.python);
+  if (s.hasSvg) {
+    document.getElementById('dropText').textContent = '✓ (file loaded)';
+    dropzone.classList.add('loaded');
+  }
+});
+</script>
+</body>
+</html>

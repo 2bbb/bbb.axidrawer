@@ -4,11 +4,15 @@
   "description": "Draw SVG files on AxiDraw via OSC",
   "main": "draw-svg.js",
   "scripts": {
-    "draw": "node draw-svg.js"
+    "draw": "node draw-svg.js",
+    "web":  "node web-server.js"
   },
   "dependencies": {
+    "express": "^4.19.2",
     "fast-xml-parser": "^5.7.2",
+    "multer": "^1.4.5-lts.1",
     "node-osc": "^9.1.0",
-    "svg-path-parser": "^1.1.0"
+    "svg-path-parser": "^1.1.0",
+    "ws": "^8.17.0"
   }
 }

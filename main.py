@@ -1,3 +1,4 @@
+import glob
 import logging
 import os
 import signal
@@ -15,10 +16,20 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def main():
-    ebb = EBB(SERIAL_PORT, SERIAL_BAUDRATE, SERIAL_TIMEOUT)
+def find_serial_port():
+    candidates = sorted(glob.glob('/dev/tty.usbmodem*'))
+    if candidates:
+        logger.info("Auto-detected serial port: %s", candidates[0])
+        return candidates[0]
+    logger.warning("No /dev/tty.usbmodem* found, falling back to config: %s", SERIAL_PORT)
+    return SERIAL_PORT
 
-    logger.info("Connecting to EBB at %s ...", SERIAL_PORT)
+
+def main():
+    port = find_serial_port()
+    ebb = EBB(port, SERIAL_BAUDRATE, SERIAL_TIMEOUT)
+
+    logger.info("Connecting to EBB at %s ...", port)
     try:
         ebb.connect()
     except Exception as e:
