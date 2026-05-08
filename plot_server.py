@@ -585,6 +585,20 @@ async def status():
     return _status_dict()
 
 
+@app.get("/api/ports")
+async def list_ports():
+    """Return available serial port candidates."""
+    found = (
+        sorted(glob.glob('/dev/tty.usbmodem*')) +
+        sorted(glob.glob('/dev/ttyUSB*')) +
+        sorted(glob.glob('/dev/ttyACM*'))
+    )
+    # Deduplicate while preserving order
+    seen = set()
+    ports = [p for p in found if not (p in seen or seen.add(p))]
+    return {'ports': ports}
+
+
 @app.post("/api/connect")
 async def connect():
     """(Re)connect to EBB using the currently saved serial_port config."""

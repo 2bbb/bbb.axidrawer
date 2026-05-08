@@ -184,9 +184,11 @@ hr { border: none; border-top: 1px solid var(--border-faint); margin: 10px 0; }
     <div class="sec">Device</div>
     <div class="row">
       <label>Port</label>
-      <input type="text" id="inPort" placeholder="auto-detect" spellcheck="false">
+      <input type="text" id="inPort" list="portList" placeholder="auto-detect" spellcheck="false" autocomplete="off">
+      <datalist id="portList"></datalist>
+      <button class="btn-small" id="btnRefreshPorts" title="Refresh port list">⟳</button>
     </div>
-    <button class="btn-full" id="btnConnect">⟳ Connect</button>
+    <button class="btn-full" id="btnConnect">Connect</button>
 
     <!-- Paper / margin -->
     <div class="sec">Paper & Layout</div>
@@ -462,6 +464,26 @@ function updateEbbStatus(connected, port, error) {
     errEl.style.display  = 'none';
   }
 }
+
+// ─── Port list refresh ────────────────────────────────────────────────────────
+async function refreshPorts() {
+  const btn = document.getElementById('btnRefreshPorts');
+  btn.disabled = true;
+  const res = await api('/api/ports', 'GET');
+  btn.disabled = false;
+  if (!res) return;
+  const dl = document.getElementById('portList');
+  dl.innerHTML = '';
+  for (const p of res.ports) {
+    const opt = document.createElement('option');
+    opt.value = p;
+    dl.appendChild(opt);
+  }
+  // Auto-fill if input is empty and exactly one port found
+  const inp = document.getElementById('inPort');
+  if (!inp.value && res.ports.length === 1) inp.value = res.ports[0];
+}
+document.getElementById('btnRefreshPorts').onclick = refreshPorts;
 
 // ─── Connect button ───────────────────────────────────────────────────────────
 document.getElementById('btnConnect').onclick = async () => {
@@ -801,6 +823,8 @@ async function api(path, method, body) {
 }
 
 // ─── Init ─────────────────────────────────────────────────────────────────────
+refreshPorts();
+
 fetch('/api/status').then(r => r.json()).then(s => {
   updateEbbStatus(s.ebb_connected, s.ebb_port, s.ebb_error);
   updateMotorsBtn(s.motors_enabled ?? true);
