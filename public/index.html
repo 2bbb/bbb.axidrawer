@@ -184,9 +184,9 @@ hr { border: none; border-top: 1px solid var(--border-faint); margin: 10px 0; }
     <div class="sec">Device</div>
     <div class="row">
       <label>Port</label>
-      <input type="text" id="inPort" list="portList" placeholder="auto-detect" spellcheck="false" autocomplete="off">
+      <input type="text" id="inPort" list="portList" placeholder="auto-detect" spellcheck="false" autocomplete="off" style="min-width:0">
       <datalist id="portList"></datalist>
-      <button class="btn-small" id="btnRefreshPorts" title="Refresh port list">⟳</button>
+      <button class="btn-small" id="btnRefreshPorts" title="Refresh port list" style="flex-shrink:0;padding:3px 7px">⟳</button>
     </div>
     <button class="btn-full" id="btnConnect">Connect</button>
 
