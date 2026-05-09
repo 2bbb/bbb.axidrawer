@@ -6,6 +6,8 @@ Supports:
   - <line>, <polyline>, <polygon>, <circle>, <ellipse>
   - <g> and nested elements
   - transform attributes (translate/scale/rotate/matrix/skewX/skewY)
+  - <use> with href / xlink:href (including nested, circular-ref guarded)
+  - display:none / visibility:hidden filtering
   - Namespaced SVG (xmlns)
 
 Coordinate output is in mm, after applying paper/margin scaling.
@@ -100,6 +102,31 @@ def _parse_transform(attr):
             t = math.tan(math.radians(vals[0]))
             mat = _mul_mat(mat, (1, t, 0, 1, 0, 0))
     return mat
+
+
+# ─── Visibility helpers ──────────────────────────────────────────────────────
+
+def _is_hidden(el):
+    """Return True if element is explicitly hidden (display:none / visibility:hidden)."""
+    if el.get('display') == 'none':
+        return True
+    if el.get('visibility') == 'hidden':
+        return True
+    style = el.get('style', '')
+    for decl in style.split(';'):
+        if ':' not in decl:
+            continue
+        prop, _, val = decl.partition(':')
+        prop = prop.strip().lower()
+        val  = val.strip().lower()
+        if prop == 'display'    and val == 'none':    return True
+        if prop == 'visibility' and val == 'hidden':  return True
+    return False
+
+
+def _build_id_map(root):
+    """Return {id: element} for every element in the tree that has an id."""
+    return {el.get('id'): el for el in root.iter() if el.get('id')}
 
 
 # ─── Path sampling ───────────────────────────────────────────────────────────
@@ -199,8 +226,14 @@ def _float_attr(el, name, default=0.0):
 
 # ─── Main collector ───────────────────────────────────────────────────────────
 
-def _collect(el, parent_mat, min_dist, warnings, warn_seen):
+def _collect(el, parent_mat, min_dist, warnings, warn_seen, id_map, visiting=None):
     """Recursively collect strokes from element tree."""
+    if visiting is None:
+        visiting = frozenset()
+
+    if _is_hidden(el):
+        return []
+
     strokes = []
 
     tf_attr = el.get('transform', '')
@@ -276,16 +309,33 @@ def _collect(el, parent_mat, min_dist, warnings, warn_seen):
             for s in _sample_path(d, min_dist):
                 strokes.append((s, mat))
 
+    elif tag == 'use':
+        # Resolve href / xlink:href reference
+        href = (el.get('href') or
+                el.get('{http://www.w3.org/1999/xlink}href', ''))
+        if href.startswith('#'):
+            ref_id = href[1:]
+            ref_el = id_map.get(ref_id)
+            if ref_el is not None and ref_id not in visiting:
+                ux = _float_attr(el, 'x')
+                uy = _float_attr(el, 'y')
+                use_mat = _mul_mat(mat, (1, 0, 0, 1, ux, uy)) if (ux or uy) else mat
+                strokes.extend(_collect(
+                    ref_el, use_mat, min_dist, warnings, warn_seen,
+                    id_map, visiting | {ref_id},
+                ))
+        return strokes  # <use> has no drawable children of its own
+
     elif tag in ('g', 'svg', 'symbol', 'defs'):
         if tag == 'defs':
-            return []  # skip definitions
+            return []  # skip definitions (referenced via <use>)
         for child in el:
-            strokes.extend(_collect(child, mat, min_dist, warnings, warn_seen))
+            strokes.extend(_collect(child, mat, min_dist, warnings, warn_seen, id_map, visiting))
         return strokes
 
     # Recurse for group-like containers that also have their own shape
     for child in el:
-        strokes.extend(_collect(child, mat, min_dist, warnings, warn_seen))
+        strokes.extend(_collect(child, mat, min_dist, warnings, warn_seen, id_map, visiting))
 
     return strokes
 
@@ -352,8 +402,11 @@ def parse_svg(svg_string: str, opts: dict = None):
     svg_w_mm = _parse_dim(root.get('width'))
     svg_h_mm = _parse_dim(root.get('height'))
 
+    # Build id map for <use> resolution
+    id_map = _build_id_map(root)
+
     # Collect raw strokes in SVG user units
-    raw = _collect(root, IDENTITY, min_dist_svg, warnings, warn_seen)
+    raw = _collect(root, IDENTITY, min_dist_svg, warnings, warn_seen, id_map)
 
     if not raw:
         return [], warnings
@@ -433,7 +486,7 @@ def parse_svg(svg_string: str, opts: dict = None):
     min_dist_svg_units = min_dist_mm / (unit_scale_avg if unit_scale_avg > 0 else 1.0)
     min_dist_svg_units = max(0.1, min_dist_svg_units)
 
-    raw = _collect(root, IDENTITY, min_dist_svg_units, warnings, warn_seen)
+    raw = _collect(root, IDENTITY, min_dist_svg_units, warnings, warn_seen, id_map)
 
     # Convert to mm
     strokes_mm = []
