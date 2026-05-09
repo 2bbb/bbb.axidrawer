@@ -502,7 +502,7 @@ async function refreshPorts(savedPort) {
   // Default to first if nothing was pre-selected
   if (!prev) sel.selectedIndex = 0;
 }
-document.getElementById('btnRefreshPorts').onclick = refreshPorts;
+document.getElementById('btnRefreshPorts').onclick = () => refreshPorts();
 
 // ─── Connect button ───────────────────────────────────────────────────────────
 document.getElementById('btnConnect').onclick = async () => {
@@ -826,13 +826,14 @@ function getOpts() {
   return opts;
 }
 
-async function api(path, method, body) {
+async function api(path, method = 'POST', body) {
   try {
-    const res = await fetch(path, {
-      method,
-      headers: body ? { 'Content-Type': 'application/json' } : {},
-      body:    body ? JSON.stringify(body) : undefined,
-    });
+    const opts = { method };
+    if (body !== undefined) {
+      opts.headers = { 'Content-Type': 'application/json' };
+      opts.body    = JSON.stringify(body);
+    }
+    const res  = await fetch(path, opts);
     const data = await res.json();
     if (data.error) addLog('err', `${path}: ${data.error}`);
     return data;
