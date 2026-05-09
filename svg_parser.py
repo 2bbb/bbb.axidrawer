@@ -7,7 +7,6 @@ Supports:
   - <g> and nested elements
   - transform attributes (translate/scale/rotate/matrix/skewX/skewY)
   - Namespaced SVG (xmlns)
-  - Warnings for skewX/skewY transforms (collected, not raised)
 
 Coordinate output is in mm, after applying paper/margin scaling.
 
@@ -94,14 +93,13 @@ def _parse_transform(attr):
         elif fn == 'matrix':
             if len(vals) == 6:
                 mat = _mul_mat(mat, tuple(vals))
-        elif fn in ('skewX', 'skewY'):
-            # Not supported for drawing; caller handles warning
-            pass
+        elif fn == 'skewX':
+            t = math.tan(math.radians(vals[0]))
+            mat = _mul_mat(mat, (1, 0, t, 1, 0, 0))
+        elif fn == 'skewY':
+            t = math.tan(math.radians(vals[0]))
+            mat = _mul_mat(mat, (1, t, 0, 1, 0, 0))
     return mat
-
-
-def _has_skew(attr):
-    return bool(re.search(r'\bskew[XY]\s*\(', attr))
 
 
 # ─── Path sampling ───────────────────────────────────────────────────────────
@@ -207,11 +205,6 @@ def _collect(el, parent_mat, min_dist, warnings, warn_seen):
 
     tf_attr = el.get('transform', '')
     own_mat = _parse_transform(tf_attr) if tf_attr else IDENTITY
-    if tf_attr and _has_skew(tf_attr):
-        key = f'skew:{tf_attr}'
-        if key not in warn_seen:
-            warn_seen.add(key)
-            warnings.append({'kind': 'transform', 'value': tf_attr})
 
     mat = _mul_mat(parent_mat, own_mat)
 
